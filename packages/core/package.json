@@ -1,6 +1,6 @@
 {
   "name": "@norilu/core",
-  "version": "0.1.0-preview.2",
+  "version": "0.1.0-preview.3",
   "private": true,
   "type": "module",
   "description": "Framework-independent Norilu chat state and transport interface",
@@ -17,6 +17,6 @@
     "build": "tsc"
   },
   "dependencies": {
-    "@norilu/protocol": "0.1.0-preview.2"
+    "@norilu/protocol": "0.1.0-preview.3"
   }
 }

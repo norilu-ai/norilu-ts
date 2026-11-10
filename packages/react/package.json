@@ -1,6 +1,6 @@
 {
   "name": "@norilu/react",
-  "version": "0.1.0-preview.2",
+  "version": "0.1.0-preview.3",
   "private": true,
   "type": "module",
   "description": "Headless React hooks for Norilu chat",
@@ -17,7 +17,7 @@
     "build": "tsc"
   },
   "dependencies": {
-    "@norilu/core": "0.1.0-preview.2"
+    "@norilu/core": "0.1.0-preview.3"
   },
   "peerDependencies": {
     "react": "^18.0.0 || ^19.0.0"

@@ -1,5 +1,6 @@
 {
   "name": "norilu-ts",
+  "version": "0.1.0-preview.3",
   "private": true,
   "type": "module",
   "workspaces": [
@@ -9,6 +10,8 @@
     "packages/react"
   ],
   "scripts": {
+    "version:check": "node scripts/version.mjs check",
+    "version:set": "node scripts/version.mjs set",
     "generate": "node scripts/generate.mjs",
     "build": "npm run build --workspaces",
     "test": "node --test",

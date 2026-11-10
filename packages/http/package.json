@@ -1,6 +1,6 @@
 {
   "name": "@norilu/client",
-  "version": "0.1.0-preview.2",
+  "version": "0.1.0-preview.3",
   "private": true,
   "type": "module",
   "description": "Same-origin HTTP transport and browser chat client for Norilu",
@@ -20,8 +20,8 @@
     "build": "tsc"
   },
   "dependencies": {
-    "@norilu/core": "0.1.0-preview.2",
-    "@norilu/protocol": "0.1.0-preview.2",
+    "@norilu/core": "0.1.0-preview.3",
+    "@norilu/protocol": "0.1.0-preview.3",
     "eventsource-parser": "3.1.1"
   }
 }

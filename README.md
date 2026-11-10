@@ -130,7 +130,26 @@ adapters in one step. The wire format is in [OpenAPI](packages/protocol/openapi.
 The current hosted API creates owner-context sessions. Use this preview for
 authorized testing with separately scoped agents and connections.
 
-## Build a private preview
+## Install a private preview
+
+The four packages share one version. Pin a specific GitHub prerelease and
+install its four matching npm archives together. Run the following from your
+application after the prerelease is available. GitHub access to this repository
+is required.
+
+```sh
+gh release download v0.1.0-preview.3 --repo Etolith/norilu-ts \
+  --pattern '*.tgz' --pattern SHA256SUMS --dir norilu-preview
+(cd norilu-preview && shasum -a 256 -c SHA256SUMS)
+npm install ./norilu-preview/*.tgz
+```
+
+## Prepare a release
+
+Use `npm run version:set -- <version>` to update the root version, the package
+versions, their internal dependencies and the lockfile in one change. CI
+checks all of them. The SDK package version is separate from the OpenAPI
+contract and from the agent version the app calls.
 
 Use Node 24 to build and pack the SDK.
 
@@ -140,6 +159,18 @@ npm run build
 npm test
 npm pack --workspaces
 ```
+
+After merging and checking the release commit on `main`, push a matching `v`
+tag such as `v0.1.0-preview.3`. The tag workflow verifies the version and tests,
+then attaches the archives and `SHA256SUMS` to the private GitHub release.
+Preview tags create prereleases. Use a new version for each changed build.
+
+With Actions unavailable, build and test the tagged commit locally. Pack into
+a clean directory, create `SHA256SUMS` with `shasum -a 256 ./*.tgz` from that
+directory and attach the files with `gh release create <tag> --verify-tag
+--prerelease --latest=false --generate-notes ./*.tgz SHA256SUMS`. If a failed
+upload leaves a draft, verify that all four archives and the checksum file are
+present before publishing it.
 
 Install the matching `norilu-protocol-*.tgz`, `norilu-core-*.tgz` and
 `norilu-client-*.tgz` archives together in a test application. Add
