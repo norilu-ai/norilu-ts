@@ -1,6 +1,6 @@
 {
   "name": "@norilu/client",
-  "version": "0.1.0-preview.f845b51e46d0",
+  "version": "0.1.0-preview.1",
   "private": true,
   "type": "module",
   "description": "Headless browser client for an application's Norilu chat adapter",
@@ -17,13 +17,19 @@
     }
   },
   "scripts": {
+    "generate": "node scripts/generate.mjs",
     "build": "tsc",
-    "test": "node --test"
+    "test": "node --test",
+    "build:example": "node example/build.mjs",
+    "test:example": "node example/check-demo.mjs"
   },
   "dependencies": {
     "eventsource-parser": "3.1.1"
   },
   "devDependencies": {
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "ajv": "8.20.0",
+    "esbuild": "0.28.2",
+    "openapi-typescript": "7.13.0"
   }
 }
