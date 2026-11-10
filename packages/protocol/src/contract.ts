@@ -50,6 +50,10 @@ export interface components {
             /** @enum {string} */
             status: "in_progress" | "waiting" | "completed" | "requires_action" | "failed" | "cancelled";
             output: string | null;
+            /** @description The end-user message, when included in the application projection. */
+            input?: string;
+            /** @description The latest projected state of each visible tool call in this turn. */
+            toolCalls?: components["schemas"]["ToolCall"][];
         };
         Message: {
             input: string;
@@ -68,11 +72,30 @@ export interface components {
             delta: string;
         } | {
             /** @constant */
+            type: "tool";
+            toolCall: components["schemas"]["ToolCall"];
+        } | {
+            /** @constant */
             type: "result";
             turn: components["schemas"]["Turn"];
         } | {
             /** @constant */
             type: "unconfirmed";
+        };
+        /** @description A tool invocation that the application has authorized this user to see. */
+        ToolCall: {
+            /** @description Stable within the turn across updates. */
+            toolCallId: string;
+            /** @description The application-facing tool name. */
+            toolName: string;
+            /** @enum {string} */
+            status: "running" | "completed" | "failed" | "interrupted";
+            /** @description Optional application-approved input fields. */
+            args?: {
+                [key: string]: unknown;
+            };
+            /** @description Optional application-approved result data. */
+            result?: unknown;
         };
     };
     responses: never;

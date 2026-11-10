@@ -3,7 +3,7 @@
   "x-norilu-audience": "browser",
   "info": {
     "title": "Application chat adapter",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "description": "The browser calls its own application using its existing sign-in. The application authorizes the conversation and projects the response. This contract does not define a Norilu browser endpoint."
   },
   "servers": [
@@ -291,6 +291,17 @@
               "string",
               "null"
             ]
+          },
+          "input": {
+            "type": "string",
+            "description": "The end-user message, when included in the application projection."
+          },
+          "toolCalls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ToolCall"
+            },
+            "description": "The latest projected state of each visible tool call in this turn."
           }
         }
       },
@@ -363,6 +374,24 @@
           },
           {
             "type": "object",
+            "description": "Create or update one tool call by ID. Previously projected args and result may be omitted on a later update.",
+            "required": [
+              "type",
+              "toolCall"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "tool"
+              },
+              "toolCall": {
+                "$ref": "#/components/schemas/ToolCall"
+              }
+            }
+          },
+          {
+            "type": "object",
             "required": [
               "type",
               "turn"
@@ -392,6 +421,45 @@
             }
           }
         ]
+      },
+      "ToolCall": {
+        "type": "object",
+        "description": "A tool invocation that the application has authorized this user to see.",
+        "required": [
+          "toolCallId",
+          "toolName",
+          "status"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "toolCallId": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Stable within the turn across updates."
+          },
+          "toolName": {
+            "type": "string",
+            "minLength": 1,
+            "description": "The application-facing tool name."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "running",
+              "completed",
+              "failed",
+              "interrupted"
+            ]
+          },
+          "args": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Optional application-approved input fields."
+          },
+          "result": {
+            "description": "Optional application-approved result data."
+          }
+        }
       }
     }
   }

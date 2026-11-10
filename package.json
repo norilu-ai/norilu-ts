@@ -1,35 +1,27 @@
 {
-  "name": "@norilu/client",
-  "version": "0.1.0-preview.1",
+  "name": "norilu-ts",
   "private": true,
   "type": "module",
-  "description": "Headless browser client for an application's Norilu chat adapter",
-  "files": [
-    "dist"
+  "workspaces": [
+    "packages/protocol",
+    "packages/core",
+    "packages/http",
+    "packages/react"
   ],
-  "exports": {
-    ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
-    },
-    "./contract": {
-      "types": "./dist/contract.d.ts"
-    }
-  },
   "scripts": {
     "generate": "node scripts/generate.mjs",
-    "build": "tsc",
+    "build": "npm run build --workspaces",
     "test": "node --test",
     "build:example": "node example/build.mjs",
     "test:example": "node example/check-demo.mjs"
-  },
-  "dependencies": {
-    "eventsource-parser": "3.1.1"
   },
   "devDependencies": {
     "typescript": "5.9.3",
     "ajv": "8.20.0",
     "esbuild": "0.28.2",
-    "openapi-typescript": "7.13.0"
+    "openapi-typescript": "7.13.0",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "@types/react": "19.3.0"
   }
 }

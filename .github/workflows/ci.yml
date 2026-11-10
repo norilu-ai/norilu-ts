@@ -20,7 +20,7 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --no-audit --no-fund
-      - run: npm run generate && git diff --exit-code -- src/contract.ts
+      - run: npm run generate && git diff --exit-code -- packages/protocol/src/contract.ts
       - run: npm run build && npm test
       - run: npm run build:example -- "$RUNNER_TEMP/norilu-example-web"
-      - run: npm pack --dry-run
+      - run: npm pack --workspaces --dry-run

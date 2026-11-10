@@ -5,12 +5,6 @@
     "moduleResolution": "Bundler",
     "lib": ["ES2022", "DOM"],
     "strict": true,
-    "declaration": true,
-    "rootDir": "src",
-    "outDir": "dist",
-    "paths": {
-      "@norilu/client/contract": ["./src/contract.ts"]
-    }
-  },
-  "include": ["src"]
+    "declaration": true
+  }
 }

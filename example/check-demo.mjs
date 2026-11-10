@@ -4,7 +4,7 @@ import { once } from "node:events";
 import { createInterface } from "node:readline";
 import { resolve } from "node:path";
 import Ajv from "ajv/dist/2020.js";
-import browserOpenAPI from "../openapi.json" with { type: "json" };
+import browserOpenAPI from "../packages/protocol/openapi.json" with { type: "json" };
 
 async function checkDemo(executable, contract) {
   const child = spawn(executable, [], {

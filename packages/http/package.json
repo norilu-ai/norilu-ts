@@ -1,0 +1,27 @@
+{
+  "name": "@norilu/client",
+  "version": "0.1.0-preview.2",
+  "private": true,
+  "type": "module",
+  "description": "Same-origin HTTP transport and browser chat client for Norilu",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./contract": {
+      "types": "./dist/contract.d.ts"
+    }
+  },
+  "scripts": {
+    "build": "tsc"
+  },
+  "dependencies": {
+    "@norilu/core": "0.1.0-preview.2",
+    "@norilu/protocol": "0.1.0-preview.2",
+    "eventsource-parser": "3.1.1"
+  }
+}

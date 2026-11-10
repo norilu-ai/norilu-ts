@@ -1,0 +1,22 @@
+{
+  "name": "@norilu/core",
+  "version": "0.1.0-preview.2",
+  "private": true,
+  "type": "module",
+  "description": "Framework-independent Norilu chat state and transport interface",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc"
+  },
+  "dependencies": {
+    "@norilu/protocol": "0.1.0-preview.2"
+  }
+}
