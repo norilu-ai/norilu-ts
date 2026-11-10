@@ -1,5 +1,5 @@
 {
-  "commit": "9e16a31faf854b565c0d342bacb096352e7d6905",
+  "commit": "f845b51e46d0750c3ed0bbe82e84be7979b26a1e",
   "clean": true,
   "generators": {
     "go": "github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.8.1",

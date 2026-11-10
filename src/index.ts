@@ -4,15 +4,20 @@ import { createParser } from "eventsource-parser";
 export type Conversation = components["schemas"]["Conversation"];
 export type Turn = components["schemas"]["Turn"];
 
-export interface ConversationState {
+interface ConversationData {
   readonly conversation: Conversation | null;
   readonly pendingText: string;
   readonly phase: "idle" | "loading" | "sending" | "working" | "unconfirmed" | "error";
 }
 
+export interface ConversationState extends ConversationData {
+  readonly canSend: boolean;
+  readonly canRefresh: boolean;
+}
+
 export interface ConversationStore {
   getSnapshot(): ConversationState;
-  subscribe(listener: () => void): () => void;
+  subscribe(listener: (state: ConversationState) => void): () => void;
   refresh(): Promise<void>;
   send(input: string): Promise<void>;
   dispose(): void;
@@ -131,6 +136,19 @@ function replaceTurn(conversation: Conversation, turn: Turn): Conversation {
   };
 }
 
+function withActions(data: ConversationData): ConversationState {
+  const { phase, conversation } = data;
+  const canRefresh = phase !== "loading" && phase !== "sending" && phase !== "working";
+  const status = conversation?.status;
+  const canSend =
+    canRefresh &&
+    phase !== "unconfirmed" &&
+    status !== "in_progress" &&
+    status !== "waiting" &&
+    status !== "requires_action";
+  return { ...data, canSend, canRefresh };
+}
+
 /**
  * Create one store per signed-in user and conversation. Dispose it when either
  * changes. Aborting a view releases its fetch; execution may continue.
@@ -142,16 +160,20 @@ export function createConversation(
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error("Invalid conversation ID");
   const path = "/api/norilu/conversations/" + id;
   const lifetime = new AbortController();
-  const listeners = new Set<() => void>();
-  const empty: ConversationState = { conversation: null, pendingText: "", phase: "idle" };
-  let state = empty;
-  let busy = false;
-  const set = (next: ConversationState) => {
+  const listeners = new Set<(state: ConversationState) => void>();
+  const empty: ConversationData = { conversation: null, pendingText: "", phase: "idle" };
+  let state = withActions(empty);
+  const set = (next: ConversationData) => {
     if (lifetime.signal.aborted) return;
-    state = next;
-    listeners.forEach((listener) => listener());
+    const snapshot = withActions(next);
+    state = snapshot;
+    for (const listener of listeners) {
+      if (state !== snapshot) break;
+      listener(snapshot);
+    }
   };
   const request = async (suffix: string, init: RequestInit = {}) => {
+    lifetime.signal.throwIfAborted();
     const response = await fetch(path + suffix, {
       ...init,
       credentials: "same-origin",
@@ -166,10 +188,9 @@ export function createConversation(
     }
     return response;
   };
-  const begin = () => {
+  const requireIdle = () => {
     lifetime.signal.throwIfAborted();
-    if (busy) throw new Error("A conversation request is already active");
-    busy = true;
+    if (!state.canRefresh) throw new Error("A conversation request is already active");
   };
 
   return {
@@ -180,34 +201,28 @@ export function createConversation(
       return () => listeners.delete(listener);
     },
     async refresh() {
-      begin();
+      requireIdle();
       const recover = state.phase === "unconfirmed";
+      let conversation: Conversation;
       try {
         set({ ...state, phase: "loading" });
         const response = await request("");
-        const conversation: unknown = await response.json();
-        if (!isConversation(conversation, id)) throw new Error("Invalid conversation snapshot");
-        set({ conversation, pendingText: "", phase: "idle" });
+        const saved: unknown = await response.json();
+        if (!isConversation(saved, id)) throw new Error("Invalid conversation snapshot");
+        conversation = saved;
       } catch (error) {
         set({ ...state, phase: recover ? "unconfirmed" : "error" });
         throw error;
-      } finally {
-        busy = false;
       }
+      set({ conversation, pendingText: "", phase: "idle" });
     },
     async send(input) {
       input = input.trim();
       if (!input || input.length > 8000)
         throw new Error("Enter a message of 1 to 8,000 characters");
-      if (
-        state.phase === "unconfirmed" ||
-        state.conversation?.status === "in_progress" ||
-        state.conversation?.status === "waiting" ||
-        state.conversation?.status === "requires_action"
-      ) {
-        throw new Error("Check the current reply before sending another message");
-      }
-      begin();
+      requireIdle();
+      if (!state.canSend) throw new Error("Check the current reply before sending another message");
+      let turn: Turn;
       try {
         set({ ...state, pendingText: "", phase: "sending" });
         const requestHeaders = new Headers();
@@ -219,13 +234,11 @@ export function createConversation(
           headers: requestHeaders,
           body: JSON.stringify({ input } satisfies components["schemas"]["Message"]),
         });
-        const turn = await readReply(
+        turn = await readReply(
           response,
           () => set({ ...state, phase: "working" }),
           (delta) => set({ ...state, phase: "working", pendingText: state.pendingText + delta }),
         );
-        const conversation = state.conversation ?? { id, status: "idle", turns: [] };
-        set({ conversation: replaceTurn(conversation, turn), pendingText: "", phase: "idle" });
       } catch (error) {
         if (error instanceof ChatHTTPError && error.status < 500) {
           set({ ...state, pendingText: "", phase: "error" });
@@ -235,14 +248,14 @@ export function createConversation(
         throw error instanceof OutcomeUnknownError
           ? error
           : new OutcomeUnknownError({ cause: error });
-      } finally {
-        busy = false;
       }
+      const conversation = state.conversation ?? { id, status: "idle", turns: [] };
+      set({ conversation: replaceTurn(conversation, turn), pendingText: "", phase: "idle" });
     },
     dispose() {
       lifetime.abort();
       listeners.clear();
-      state = empty;
+      state = { ...empty, canSend: false, canRefresh: false };
     },
   };
 }
