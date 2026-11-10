@@ -217,7 +217,7 @@ test("ambiguous or credential-bearing adapter URLs are rejected", () => {
   }
 });
 
-test("an active reply restores its step and follows saved updates without sending again", async (t) => {
+test("an active reply follows saved updates through a temporary read failure without sending again", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const running = { toolCallId: "call-1", toolName: "listTasks", status: "running" };
   const step = { id: "read-tasks", text: "Checking tasks.", toolCalls: [running] };
@@ -225,8 +225,9 @@ test("an active reply restores its step and follows saved updates without sendin
   const active = { id: "sample", status: "in_progress", turns: [turn] };
   const completedStep = { ...step, toolCalls: [{ ...running, status: "completed" }] };
   const saved = { ...turn, status: "completed", output: "Saved reply", steps: [completedStep] };
-  const snapshots = [active, { ...active, status: "idle", turns: [saved] }];
-  const read = t.mock.fn(async () => snapshots.shift());
+  const read = t.mock.fn(async () => ({ ...active, status: "idle", turns: [saved] }));
+  read.mock.mockImplementationOnce(async () => active, 0);
+  read.mock.mockImplementationOnce(async () => { throw new ChatHTTPError(503); }, 1);
   const send = t.mock.fn();
   const chat = createConversationStore("sample", { read, send }, { followActive: true });
   const settled = Promise.withResolvers();
@@ -240,14 +241,45 @@ test("an active reply restores its step and follows saved updates without sendin
   t.mock.timers.tick(2999);
   assert.equal(read.mock.callCount(), 1);
   t.mock.timers.tick(1);
+  await Promise.resolve();
+  assert.equal(read.mock.callCount(), 2);
+  assert.equal(chat.getSnapshot().error, null);
+  assert.equal(chat.getSnapshot().canSend, false);
+  assert.deepEqual(chat.getSnapshot().messages.at(-1).steps, [step]);
+  t.mock.timers.tick(3000);
   const messages = await settled.promise;
   assert.deepEqual(messages.at(-1).steps, [completedStep]);
   assert.equal(messages.at(-1).text, saved.output);
   assert.equal(chat.getSnapshot().canSend, true);
   t.mock.timers.tick(30000);
-  assert.equal(read.mock.callCount(), 2);
+  assert.equal(read.mock.callCount(), 3);
   assert.equal(send.mock.callCount(), 0);
 });
+
+for (const failures of [[403], [503, 503]]) {
+  test(`active reply following stops after HTTP ${failures.join(", ")}`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const active = { id: "sample", status: "in_progress", turns: [] };
+    const read = t.mock.fn(async () => active);
+    for (const [index, status] of failures.entries()) {
+      read.mock.mockImplementationOnce(async () => { throw new ChatHTTPError(status); }, index + 1);
+    }
+    const send = t.mock.fn();
+    const chat = createConversationStore("sample", { read, send }, { followActive: true });
+    await chat.refresh();
+    for (const _ of failures) {
+      t.mock.timers.tick(3000);
+      await Promise.resolve();
+    }
+    const { error, canRefresh, canSend } = chat.getSnapshot();
+    assert.equal(error?.status, failures.at(-1));
+    assert.equal(canRefresh, true);
+    assert.equal(canSend, false);
+    t.mock.timers.tick(30000);
+    assert.equal(read.mock.callCount(), failures.length + 1);
+    assert.equal(send.mock.callCount(), 0);
+  });
+}
 
 test("active reply following is opt-in and stops when the store is disposed", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });

@@ -3,7 +3,7 @@
   "version": "0.1.0-preview.3",
   "private": true,
   "type": "module",
-  "description": "Same-origin HTTP transport and browser chat client for Norilu",
+  "description": "HTTP and SSE transport for Norilu browser chat",
   "files": [
     "dist"
   ],

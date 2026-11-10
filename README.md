@@ -32,10 +32,13 @@ to `createConversationStore(id, transport)` from `@norilu/core`.
 
 Use `createConversation(id, { followActive: true })` to follow a saved reply
 after a reload. Once `refresh()` finds an in-progress turn, the store reads
-the saved conversation every three seconds while it stays in progress. It
-stops on a different status, a failed read or disposal. It never resends the
-message. For a 429 response, `ChatHTTPError` exposes the adapter's `code` and
-`retryAfter` in seconds when supplied.
+the saved conversation every three seconds while it stays in progress. A
+temporary read failure gets one retry at the next interval. A confirmed
+rejection or a second failed read surfaces an error so the user can check
+the saved reply manually. Following stops when the turn leaves progress or
+the store is disposed. Recovery only reads saved state. For a 429 response,
+`ChatHTTPError` exposes the adapter's `code` and `retryAfter` in seconds when
+supplied.
 
 ### Configure the adapter URL
 
@@ -138,10 +141,11 @@ application after the prerelease is available. GitHub access to this repository
 is required.
 
 ```sh
-gh release download v0.1.0-preview.3 --repo Etolith/norilu-ts \
-  --pattern '*.tgz' --pattern SHA256SUMS --dir norilu-preview
-(cd norilu-preview && shasum -a 256 -c SHA256SUMS)
-npm install ./norilu-preview/*.tgz
+preview_dir="$(mktemp -d)" &&
+  gh release download v0.1.0-preview.3 --repo Etolith/norilu-ts \
+    --pattern '*.tgz' --pattern SHA256SUMS --dir "$preview_dir" &&
+  (cd "$preview_dir" && shasum -a 256 -c SHA256SUMS) &&
+  npm install "$preview_dir"/*.tgz
 ```
 
 ## Prepare a release

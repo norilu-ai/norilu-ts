@@ -10,7 +10,7 @@ export interface ChatTransport {
   ): Promise<Turn>;
 }
 
-/** Set rejected only when the transport knows the message was not admitted. */
+/** Set rejected for a definite request rejection. On send, the message was not admitted. */
 export class ChatTransportError extends Error {
   constructor(message: string, readonly rejected = false) {
     super(message);
@@ -214,8 +214,12 @@ export function createConversationStore(
     });
     localTurns = retained;
     update({ conversation, pendingText: "", phase: "idle", error: null });
+    scheduleActiveRefresh(true);
+  }
+
+  function scheduleActiveRefresh(retryOnFailure: boolean) {
     if (followActive && !lifetime.signal.aborted && state.phase === "idle" && state.conversation?.status === "in_progress") {
-      activeRefresh = setTimeout(() => void refresh().catch(() => {}), 3000);
+      activeRefresh = setTimeout(() => void readSnapshot(retryOnFailure).catch(() => {}), 3000);
     }
   }
 
@@ -224,7 +228,7 @@ export function createConversationStore(
     if (!state.canRefresh) throw new Error("A conversation request is already active");
   }
 
-  async function refresh() {
+  async function readSnapshot(retryOnFailure = false) {
     requireIdle();
     clearTimeout(activeRefresh);
     activeRefresh = undefined;
@@ -237,6 +241,11 @@ export function createConversationStore(
     } catch (cause) {
       const error =
         cause instanceof Error ? cause : new Error("Could not load the conversation", { cause });
+      if (retryOnFailure && !lifetime.signal.aborted && !(error instanceof ChatTransportError && error.rejected)) {
+        update({ phase: "idle", error: null });
+        scheduleActiveRefresh(false);
+        return;
+      }
       update({ phase: recover ? "unconfirmed" : "error", error });
       throw error;
     }
@@ -250,7 +259,7 @@ export function createConversationStore(
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    refresh,
+    refresh: () => readSnapshot(),
     async send(input) {
       requireIdle();
       if (!state.canSend) throw new Error("Check the current reply before sending another message");
