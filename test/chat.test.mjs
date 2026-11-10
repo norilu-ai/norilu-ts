@@ -128,6 +128,7 @@ test("the stream updates one tool call and the snapshot restores both messages",
       status: "completed",
       text: saved.output,
       toolCalls: [completed],
+      steps: [{ id: "work", toolCalls: [completed] }],
     },
   ];
   assert.deepEqual(chat.getSnapshot().messages, expected);

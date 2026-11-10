@@ -301,7 +301,14 @@
             "items": {
               "$ref": "#/components/schemas/ToolCall"
             },
-            "description": "The latest projected state of each visible tool call in this turn."
+            "description": "Flat view of the visible tool calls, for clients that do not render steps."
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Step"
+            },
+            "description": "Ordered work steps. Include these in the result and saved turn to restore the streamed timeline."
           }
         }
       },
@@ -374,6 +381,30 @@
           },
           {
             "type": "object",
+            "description": "Create a visible step or update its user-facing progress text.",
+            "required": [
+              "type",
+              "stepId",
+              "text"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "step"
+              },
+              "stepId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "text": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          },
+          {
+            "type": "object",
             "description": "Create or update one tool call by ID. Previously projected args and result may be omitted on a later update.",
             "required": [
               "type",
@@ -384,6 +415,11 @@
               "type": {
                 "type": "string",
                 "const": "tool"
+              },
+              "stepId": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Owning step. A tool may arrive before the step's text."
               },
               "toolCall": {
                 "$ref": "#/components/schemas/ToolCall"
@@ -421,6 +457,32 @@
             }
           }
         ]
+      },
+      "Step": {
+        "type": "object",
+        "required": [
+          "id",
+          "toolCalls"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Stable within a turn across the stream and saved snapshot."
+          },
+          "text": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Optional application-approved progress text for the end user."
+          },
+          "toolCalls": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ToolCall"
+            }
+          }
+        }
       },
       "ToolCall": {
         "type": "object",

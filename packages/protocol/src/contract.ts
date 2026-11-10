@@ -52,8 +52,10 @@ export interface components {
             output: string | null;
             /** @description The end-user message, when included in the application projection. */
             input?: string;
-            /** @description The latest projected state of each visible tool call in this turn. */
+            /** @description Flat view of the visible tool calls, for clients that do not render steps. */
             toolCalls?: components["schemas"]["ToolCall"][];
+            /** @description Ordered work steps. Include these in the result and saved turn to restore the streamed timeline. */
+            steps?: components["schemas"]["Step"][];
         };
         Message: {
             input: string;
@@ -72,7 +74,14 @@ export interface components {
             delta: string;
         } | {
             /** @constant */
+            type: "step";
+            stepId: string;
+            text: string;
+        } | {
+            /** @constant */
             type: "tool";
+            /** @description Owning step. A tool may arrive before the step's text. */
+            stepId?: string;
             toolCall: components["schemas"]["ToolCall"];
         } | {
             /** @constant */
@@ -81,6 +90,13 @@ export interface components {
         } | {
             /** @constant */
             type: "unconfirmed";
+        };
+        Step: {
+            /** @description Stable within a turn across the stream and saved snapshot. */
+            id: string;
+            /** @description Optional application-approved progress text for the end user. */
+            text?: string;
+            toolCalls: components["schemas"]["ToolCall"][];
         };
         /** @description A tool invocation that the application has authorized this user to see. */
         ToolCall: {

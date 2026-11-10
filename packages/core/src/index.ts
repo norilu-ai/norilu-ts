@@ -1,4 +1,4 @@
-import type { ChatUpdate, Conversation, ToolCall, Turn } from "@norilu/protocol";
+import type { ChatStep, ChatUpdate, Conversation, ToolCall, Turn } from "@norilu/protocol";
 
 export interface ChatTransport {
   read(id: string, signal: AbortSignal): Promise<Conversation>;
@@ -29,6 +29,7 @@ export type ChatMessage =
       readonly role: "user";
       readonly text: string;
       readonly toolCalls?: never;
+      readonly steps?: never;
     }
   | {
       readonly id: string;
@@ -36,6 +37,7 @@ export type ChatMessage =
       readonly text: string;
       readonly status: Turn["status"];
       readonly toolCalls: readonly ToolCall[];
+      readonly steps: readonly ChatStep[];
     };
 
 interface ConversationData {
@@ -69,21 +71,52 @@ function turnMessages(
   input: string | undefined,
   text: string,
   status: Turn["status"],
-  toolCalls: readonly ToolCall[] = [],
+  toolCalls: ToolCall[] = [],
+  steps?: readonly ChatStep[],
 ): ChatMessage[] {
   const messages: ChatMessage[] = [];
   if (input !== undefined) messages.push({ id: id + ":user", role: "user", text: input });
-  messages.push({ id: id + ":assistant", role: "assistant", text, status, toolCalls });
+  messages.push({
+    id: id + ":assistant",
+    role: "assistant",
+    text,
+    status,
+    toolCalls: steps?.flatMap((step) => step.toolCalls) ?? toolCalls,
+    steps: steps ?? (toolCalls.length ? [{ id: "work", toolCalls }] : []),
+  });
   return messages;
 }
 
-function updateToolCall(calls: readonly ToolCall[], call: ToolCall): readonly ToolCall[] {
+function updateToolCall(calls: readonly ToolCall[], call: ToolCall): ToolCall[] {
   const index = calls.findIndex(({ toolCallId }) => toolCallId === call.toolCallId);
   if (index < 0) return [...calls, call];
   const previous = calls[index];
   if (previous.toolName !== call.toolName) throw new Error("Tool call name changed during a reply");
   const next = [...calls];
   next[index] = { ...previous, ...call };
+  return next;
+}
+
+function updateSteps(
+  steps: readonly ChatStep[],
+  event: Extract<ChatUpdate, { type: "step" | "tool" }>,
+): ChatStep[] {
+  const assigned = event.type === "tool"
+    ? steps.find(({ toolCalls }) => toolCalls.some(({ toolCallId }) => toolCallId === event.toolCall.toolCallId))
+    : undefined;
+  if (assigned && event.stepId !== undefined && assigned.id !== event.stepId) {
+    throw new Error("Tool call changed steps during a reply");
+  }
+
+  const id = event.stepId ?? assigned?.id ?? "work";
+  const index = steps.findIndex((step) => step.id === id);
+  const previous = steps[index] ?? { id, toolCalls: [] };
+  const step = event.type === "step"
+    ? { ...previous, text: event.text }
+    : { ...previous, toolCalls: updateToolCall(previous.toolCalls, event.toolCall) };
+  if (index < 0) return [...steps, step];
+  const next = [...steps];
+  next[index] = step;
   return next;
 }
 
@@ -130,7 +163,7 @@ export function createConversationStore(id: string, transport: ChatTransport): C
   let state = withActions(data, []);
   let savedMessages: readonly ChatMessage[] = [];
   let replySequence = 0;
-  let pending: (LocalTurn & { toolCalls: readonly ToolCall[] }) | null = null;
+  let pending: (LocalTurn & { steps: ChatStep[] }) | null = null;
   // Keep message keys stable when a streamed reply becomes a saved turn. Older
   // adapters also need the local user text until they project it themselves.
   let localTurns = new Map<string, LocalTurn>();
@@ -149,7 +182,7 @@ export function createConversationStore(id: string, transport: ChatTransport): C
     const messages = pending
       ? [
           ...savedMessages,
-          ...turnMessages(pending.key, pending.input, data.pendingText, "in_progress", pending.toolCalls),
+          ...turnMessages(pending.key, pending.input, data.pendingText, "in_progress", undefined, pending.steps),
         ]
       : savedMessages;
     publish(withActions(data, messages));
@@ -166,6 +199,7 @@ export function createConversationStore(id: string, transport: ChatTransport): C
         turn.output ?? "",
         turn.status,
         turn.toolCalls,
+        turn.steps,
       );
     });
     localTurns = retained;
@@ -213,7 +247,7 @@ export function createConversationStore(id: string, transport: ChatTransport): C
       const reply: NonNullable<typeof pending> = {
         key: "local:" + ++replySequence,
         input,
-        toolCalls: [],
+        steps: [],
       };
       pending = reply;
       let turn: Turn;
@@ -225,8 +259,8 @@ export function createConversationStore(id: string, transport: ChatTransport): C
           input,
           (event) => {
             if (pending !== reply || lifetime.signal.aborted) return;
-            if (event.type === "tool") {
-              reply.toolCalls = updateToolCall(reply.toolCalls, event.toolCall);
+            if (event.type === "step" || event.type === "tool") {
+              reply.steps = updateSteps(reply.steps, event);
             }
             update({
               phase: "working",
@@ -250,8 +284,8 @@ export function createConversationStore(id: string, transport: ChatTransport): C
       pending = null;
       if (lifetime.signal.aborted) return;
       localTurns.set(turn.id, { key: reply.key, input });
-      if (turn.toolCalls === undefined && reply.toolCalls.length > 0) {
-        turn = { ...turn, toolCalls: [...reply.toolCalls] };
+      if (turn.steps === undefined && turn.toolCalls === undefined && reply.steps.length > 0) {
+        turn = { ...turn, steps: reply.steps, toolCalls: reply.steps.flatMap((step) => step.toolCalls) };
       }
       save(replaceTurn(data.conversation ?? { id, status: "idle", turns: [] }, turn));
     },

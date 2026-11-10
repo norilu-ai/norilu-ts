@@ -7,7 +7,7 @@ import { build } from "esbuild";
 const [destination] = process.argv.slice(2);
 if (!destination) throw new Error("Pass a new output directory for the browser example.");
 const output = resolve(destination);
-const entry = fileURLToPath(new URL("./web/main.ts", import.meta.url));
+const entry = fileURLToPath(new URL("./web/main.tsx", import.meta.url));
 
 execFileSync(
   process.execPath,
@@ -21,11 +21,13 @@ execFileSync(
     "ESNext",
     "--moduleResolution",
     "Bundler",
+    "--jsx",
+    "react-jsx",
     entry,
   ],
   { stdio: "inherit" },
 );
-await mkdir(output);
+await mkdir(output, { recursive: true });
 await build({
   entryPoints: [entry],
   outfile: join(output, "main.js"),
@@ -33,5 +35,7 @@ await build({
   format: "esm",
   platform: "browser",
   target: "es2022",
+  jsx: "automatic",
+  minify: true,
 });
 await cp(new URL("./web/index.html", import.meta.url), join(output, "index.html"));

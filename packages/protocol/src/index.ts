@@ -1,6 +1,7 @@
 import type { components } from "./contract.js";
 
 export type ChatEvent = components["schemas"]["ChatEvent"];
+export type ChatStep = components["schemas"]["Step"];
 export type ChatUpdate = Exclude<ChatEvent, { type: "result" | "unconfirmed" }>;
 export type Conversation = components["schemas"]["Conversation"];
 export type Message = components["schemas"]["Message"];
@@ -58,6 +59,33 @@ function projectToolCall({ toolCallId, toolName, status, args, result }: ToolCal
   };
 }
 
+function uniqueToolCalls(calls: ToolCall[]): boolean {
+  return new Set(calls.map(({ toolCallId }) => toolCallId)).size === calls.length;
+}
+
+function isStep(value: unknown): value is ChatStep {
+  return (
+    isRecord(value) &&
+    isNonemptyString(value.id) &&
+    (value.text === undefined || isNonemptyString(value.text)) &&
+    Array.isArray(value.toolCalls) &&
+    value.toolCalls.every(isToolCall)
+  );
+}
+
+function isSteps(value: unknown): value is ChatStep[] {
+  return (
+    Array.isArray(value) &&
+    value.every(isStep) &&
+    new Set(value.map(({ id }) => id)).size === value.length &&
+    uniqueToolCalls(value.flatMap(({ toolCalls }) => toolCalls))
+  );
+}
+
+function projectStep({ id, text, toolCalls }: ChatStep): ChatStep {
+  return { id, ...(text === undefined ? {} : { text }), toolCalls: toolCalls.map(projectToolCall) };
+}
+
 function isTurn(value: unknown): value is Turn {
   return (
     isRecord(value) &&
@@ -65,20 +93,22 @@ function isTurn(value: unknown): value is Turn {
     turnStatuses.has(value.status) &&
     (typeof value.output === "string" || value.output === null) &&
     (value.input === undefined || typeof value.input === "string") &&
+    (value.steps === undefined || isSteps(value.steps)) &&
     (value.toolCalls === undefined ||
       (Array.isArray(value.toolCalls) &&
         value.toolCalls.every(isToolCall) &&
-        new Set(value.toolCalls.map((tool) => tool.toolCallId)).size === value.toolCalls.length))
+        uniqueToolCalls(value.toolCalls)))
   );
 }
 
-function projectTurn({ id, status, output, input, toolCalls }: Turn): Turn {
+function projectTurn({ id, status, output, input, toolCalls, steps }: Turn): Turn {
   return {
     id,
     status,
     output,
     ...(input === undefined ? {} : { input }),
     ...(toolCalls === undefined ? {} : { toolCalls: toolCalls.map(projectToolCall) }),
+    ...(steps === undefined ? {} : { steps: steps.map(projectStep) }),
   };
 }
 
@@ -105,9 +135,18 @@ export function decodeChatEvent(value: unknown): ChatEvent | undefined {
       case "text":
         if (typeof value.delta === "string") return { type: "text", delta: value.delta };
         break;
+      case "step":
+        if (isNonemptyString(value.stepId) && isNonemptyString(value.text)) {
+          return { type: "step", stepId: value.stepId, text: value.text };
+        }
+        break;
       case "tool":
-        if (isToolCall(value.toolCall)) {
-          return { type: "tool", toolCall: projectToolCall(value.toolCall) };
+        if (isToolCall(value.toolCall) && (value.stepId === undefined || isNonemptyString(value.stepId))) {
+          return {
+            type: "tool",
+            toolCall: projectToolCall(value.toolCall),
+            ...(value.stepId === undefined ? {} : { stepId: value.stepId }),
+          };
         }
         break;
       case "result":

@@ -86,25 +86,56 @@ async function checkDemo(executable, contract) {
         await chat.refresh();
         await chat.send("What needs attention?");
         const text = await stream;
-        assert.doesNotMatch(text, /FIXTURE_INTERNAL_DETAIL|tool\.activity|session_id|Bearer/);
+        assert.doesNotMatch(text, /FIXTURE_INTERNAL_DETAIL|internal_only|tool\.activity|session_id|Bearer/);
         const events = text
           .trim()
           .split("\n\n")
           .map((line) => JSON.parse(line.slice(6)));
         assert.deepEqual(
           events.map(({ type }) => type),
-          ["progress", "text", "result"],
+          ["progress", "tool", "step", "tool", "tool", "tool", "step", "text", "result"],
         );
+        const steps = events.filter(({ type }) => type === "step");
+        assert.deepEqual(steps, [
+          { type: "step", stepId: "response-1", text: "Checking upcoming tasks and milestones." },
+          { type: "step", stepId: "response-2", text: "Summarizing the work that needs attention." },
+        ]);
+        assert.ok(events.filter(({ type }) => type === "tool").every(({ stepId }) => stepId === steps[0].stepId));
+        const tools = events.filter(({ type }) => type === "tool").map(({ toolCall }) => toolCall);
+        assert.deepEqual(
+          tools.map(({ toolName, status }) => [toolName, status]),
+          [
+            ["listTasks", "running"], ["listTasks", "completed"],
+            ["listMilestones", "running"], ["listMilestones", "completed"],
+          ],
+        );
+        assert.equal(tools[0].toolCallId, tools[1].toolCallId);
+        assert.equal(tools[2].toolCallId, tools[3].toolCallId);
+        assert.notEqual(tools[0].toolCallId, tools[2].toolCallId);
         for (const event of events) {
           assert.equal(validEvent(event), true, JSON.stringify(validEvent.errors));
         }
         const [turn] = chat.getSnapshot().conversation.turns;
         assert.equal(turn.status, "completed");
+        assert.equal(turn.input, "What needs attention?");
         assert.match(turn.output, new RegExp("^" + id, "i"));
+        assert.deepEqual(turn.toolCalls, [tools[1], tools[3]]);
+        assert.deepEqual(turn.steps, steps.map(({ stepId, text }, index) => ({
+          id: stepId, text, toolCalls: index === 0 ? turn.toolCalls : [],
+        })));
+        assert.ok(states.some(({ messages }) => {
+          const step = messages.at(-1)?.steps?.[0];
+          return step?.id === steps[0].stepId && step.text === steps[0].text &&
+            step.toolCalls[0]?.status === "running";
+        }));
         assert.ok(states.some(({ pendingText }) => pendingText === turn.output));
         assert.equal(chat.getSnapshot().pendingText, "");
-        await chat.refresh();
-        assert.deepEqual(chat.getSnapshot().conversation.turns, [turn]);
+        const reloaded = createConversation(id);
+        await reloaded.refresh();
+        assert.deepEqual(reloaded.getSnapshot().conversation.turns, [turn]);
+        assert.deepEqual(reloaded.getSnapshot().messages.at(-1).steps, turn.steps);
+        assert.deepEqual(reloaded.getSnapshot().messages.at(-1).toolCalls, turn.toolCalls);
+        reloaded.dispose();
         chat.dispose();
       } finally {
         globalThis.fetch = nativeFetch;
@@ -113,11 +144,12 @@ async function checkDemo(executable, contract) {
     for (const id of passwords.keys()) {
       const saved = await (await request(id, prefix + id)).json();
       assert.equal(validSnapshot(saved), true, JSON.stringify(validSnapshot.errors));
+      assert.doesNotMatch(JSON.stringify(saved), /FIXTURE_INTERNAL_DETAIL|internal_only|session_id|Bearer/);
       assert.equal(saved.turns.length, 1);
       assert.match(saved.turns[0].output, new RegExp("^" + id, "i"));
     }
     console.log(
-      "Demo passed: two project bindings, cross-project read/write rejection, projected streams and saved replies",
+      "Demo passed: streamed steps and tool calls, restored timeline and replies, and cross-project read/write rejection",
     );
   } finally {
     clearTimeout(deadline);

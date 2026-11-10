@@ -48,15 +48,20 @@ export function AgentChat({ chat }: { chat: ConversationStore }) {
     <>
       {state.messages.map((message) => (
         <article key={message.id}>
-          <p>{message.text}</p>
-          {message.toolCalls?.map(({ toolCallId, toolName, args, status }) => (
-            <div key={toolCallId}>
-              {toolName === "getWeather" && typeof args?.city === "string"
-                ? `Weather for ${args.city}`
-                : toolName}{" "}
-              · {status}
-            </div>
+          {message.steps?.map((step) => (
+            <section key={step.id}>
+              {step.text && <p>{step.text}</p>}
+              {step.toolCalls.map(({ toolCallId, toolName, args, status }) => (
+                <div key={toolCallId}>
+                  {toolName === "getWeather" && typeof args?.city === "string"
+                    ? `Weather for ${args.city}`
+                    : toolName}{" "}
+                  · {status}
+                </div>
+              ))}
+            </section>
           ))}
+          {message.text && <p>{message.text}</p>}
         </article>
       ))}
       {state.error && <p role="alert">{state.error.message}</p>}
@@ -79,25 +84,30 @@ export function AgentChat({ chat }: { chat: ConversationStore }) {
 }
 ```
 
-### Project tool activity
+### Stream work steps
 
-The adapter may emit a `tool` event with `toolCallId`, `toolName` and
-`status`. Use the same ID throughout the invocation. `args` and `result`
-are optional application-approved data. Select the tool names and individual
-fields you expose at the backend. Keep raw activity details and credentials
-server-side.
+Each assistant message exposes ordered `steps`. A step can have user-facing
+progress text, tool calls, or both. The final reply is in `message.text`.
+Use `message.toolCalls` for a flat view of the same calls.
+
+The adapter can send `step` events with public progress text and `tool`
+events with the matching `stepId`. A tool can arrive before its step text.
+Use the same call ID throughout an invocation. `args` and `result` are
+optional application-approved data. Select the text, tool names and fields
+at the backend and keep raw activity details and credentials server-side.
 
 ```text
-data: {"type":"tool","toolCall":{"toolCallId":"weather-1","toolName":"getWeather","status":"running","args":{"city":"Paris"}}}
+data: {"type":"step","stepId":"weather","text":"Checking the forecast for Paris."}
 
-data: {"type":"tool","toolCall":{"toolCallId":"weather-1","toolName":"getWeather","status":"completed","result":{"celsius":17}}}
+data: {"type":"tool","stepId":"weather","toolCall":{"toolCallId":"weather-1","toolName":"getWeather","status":"running","args":{"city":"Paris"}}}
+
+data: {"type":"tool","stepId":"weather","toolCall":{"toolCallId":"weather-1","toolName":"getWeather","status":"completed","result":{"celsius":17}}}
 
 ```
 
-Each event updates the existing call in the assistant message. Include
-`input` and the final `toolCalls` in saved turns to restore the full display
-on reload. Existing adapters that project text and status work with the same
-hooks. The full contract lives in [OpenAPI](packages/protocol/openapi.json).
+Include the final `steps` in both the result event and saved turn, and include
+`input` to restore the user message. The hooks group tool-only data from older
+adapters in one step. The wire format is in [OpenAPI](packages/protocol/openapi.json).
 
 The current hosted API creates owner-context sessions. Use this preview for
 authorized testing with separately scoped agents and connections.
@@ -120,9 +130,10 @@ adapter contract.
 
 ## Run the example
 
-The [Go demo instructions](https://github.com/Etolith/norilu-go/blob/4a10c44e1dfceda1df6b7631fdd07a6a6fe5e42a/example/README.md)
-show how to combine the demo server with the browser example from this
-repository. Build the frontend after compiling the SDK.
+The [Go SDK preview](https://github.com/Etolith/norilu-go/pull/1) includes the
+two-project demo server. It streams recorded progress and allowlisted tool
+activity, then restores the same steps and cards from saved turns. Build the
+React frontend after compiling the SDK.
 
 ```sh
 npm run build:example -- /tmp/norilu-example-web
@@ -130,4 +141,5 @@ npm run build:example -- /tmp/norilu-example-web
 
 To verify the two fixture projects, build the Go demo as an executable and
 run `npm run test:example -- /absolute/path/to/demo`. The check exercises
-streaming, saved replies and cross-project rejection in both directions.
+live step and tool updates, restoration in a fresh store and cross-project
+rejection in both directions.

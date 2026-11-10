@@ -8,20 +8,6 @@
   </head>
   <body data-conversation="{{project}}">
     <h1>Project assistant</h1>
-    <p id="project"></p>
-    <form>
-      <label for="message">Ask about your project</label>
-      <input
-        id="message"
-        name="message"
-        required
-        maxlength="8000"
-        value="What needs my attention?"
-      />
-      <button type="submit">Send</button>
-      <button type="button" id="refresh">Check saved reply</button>
-    </form>
-    <p id="status" role="status"></p>
-    <pre id="reply"></pre>
+    <main id="chat"></main>
   </body>
 </html>
