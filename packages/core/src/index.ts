@@ -66,6 +66,11 @@ export interface ConversationStore {
   dispose(): void;
 }
 
+export interface ConversationStoreOptions {
+  /** Refresh a saved in-progress reply until its status changes. Off by default. */
+  followActive?: boolean;
+}
+
 function turnMessages(
   id: string,
   input: string | undefined,
@@ -149,7 +154,11 @@ function withActions(data: ConversationData, messages: readonly ChatMessage[]): 
  * Create one store per signed-in user and conversation. Dispose it when either
  * changes. Aborting a view releases its transport; execution may continue.
  */
-export function createConversationStore(id: string, transport: ChatTransport): ConversationStore {
+export function createConversationStore(
+  id: string,
+  transport: ChatTransport,
+  { followActive = false }: ConversationStoreOptions = {},
+): ConversationStore {
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error("Invalid conversation ID");
   const lifetime = new AbortController();
   const listeners = new Set<(state: ConversationState) => void>();
@@ -164,6 +173,7 @@ export function createConversationStore(id: string, transport: ChatTransport): C
   let savedMessages: readonly ChatMessage[] = [];
   let replySequence = 0;
   let pending: (LocalTurn & { steps: ChatStep[] }) | null = null;
+  let activeRefresh: ReturnType<typeof setTimeout> | undefined;
   // Keep message keys stable when a streamed reply becomes a saved turn. Older
   // adapters also need the local user text until they project it themselves.
   let localTurns = new Map<string, LocalTurn>();
@@ -204,11 +214,33 @@ export function createConversationStore(id: string, transport: ChatTransport): C
     });
     localTurns = retained;
     update({ conversation, pendingText: "", phase: "idle", error: null });
+    if (followActive && !lifetime.signal.aborted && state.phase === "idle" && state.conversation?.status === "in_progress") {
+      activeRefresh = setTimeout(() => void refresh().catch(() => {}), 3000);
+    }
   }
 
   function requireIdle() {
     lifetime.signal.throwIfAborted();
     if (!state.canRefresh) throw new Error("A conversation request is already active");
+  }
+
+  async function refresh() {
+    requireIdle();
+    clearTimeout(activeRefresh);
+    activeRefresh = undefined;
+    const recover = state.phase === "unconfirmed";
+    let conversation: Conversation;
+    try {
+      update({ phase: "loading", error: null });
+      lifetime.signal.throwIfAborted();
+      conversation = await transport.read(id, lifetime.signal);
+    } catch (cause) {
+      const error =
+        cause instanceof Error ? cause : new Error("Could not load the conversation", { cause });
+      update({ phase: recover ? "unconfirmed" : "error", error });
+      throw error;
+    }
+    if (!lifetime.signal.aborted) save(conversation);
   }
 
   return {
@@ -218,22 +250,7 @@ export function createConversationStore(id: string, transport: ChatTransport): C
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    async refresh() {
-      requireIdle();
-      const recover = state.phase === "unconfirmed";
-      let conversation: Conversation;
-      try {
-        update({ phase: "loading", error: null });
-        lifetime.signal.throwIfAborted();
-        conversation = await transport.read(id, lifetime.signal);
-      } catch (cause) {
-        const error =
-          cause instanceof Error ? cause : new Error("Could not load the conversation", { cause });
-        update({ phase: recover ? "unconfirmed" : "error", error });
-        throw error;
-      }
-      if (!lifetime.signal.aborted) save(conversation);
-    },
+    refresh,
     async send(input) {
       requireIdle();
       if (!state.canSend) throw new Error("Check the current reply before sending another message");
@@ -292,6 +309,7 @@ export function createConversationStore(id: string, transport: ChatTransport): C
     dispose() {
       if (lifetime.signal.aborted) return;
       lifetime.abort();
+      clearTimeout(activeRefresh);
       pending = null;
       data = empty;
       savedMessages = [];

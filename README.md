@@ -1,14 +1,14 @@
 # Norilu TypeScript SDK
 
-This private preview connects your UI to an authenticated chat adapter on your
-application's origin. Your backend holds the Norilu API key, authorizes each
+This private preview connects your UI to your application's authenticated chat
+adapter. Your backend holds the Norilu API key, authorizes each
 conversation request, and selects the data the signed-in user can see.
 
 | Package | Responsibility |
 | --- | --- |
 | `@norilu/protocol` | OpenAPI contract, event types and decoders for the application adapter |
 | `@norilu/core` | Conversation state, transport interface, and reply recovery |
-| `@norilu/client` | Same-origin HTTP and SSE transport, with `createConversation` for the default setup |
+| `@norilu/client` | HTTP and SSE transport, with `createConversation` for the default setup |
 | `@norilu/react` | `useChat` and `useChatInput` for React 18 and 19 |
 
 ## Connect a conversation
@@ -29,6 +29,24 @@ when either changes to clear the store and release its requests and subscription
 
 Applications with another transport can implement `ChatTransport` and pass it
 to `createConversationStore(id, transport)` from `@norilu/core`.
+
+Use `createConversation(id, { followActive: true })` to follow a saved reply
+after a reload. Once `refresh()` finds an in-progress turn, the store reads
+the saved conversation every three seconds while it stays in progress. It
+stops on a different status, a failed read or disposal. It never resends the
+message. For a 429 response, `ChatHTTPError` exposes the adapter's `code` and
+`retryAfter` in seconds when supplied.
+
+### Configure the adapter URL
+
+The client defaults to `/api/norilu/conversations` on the page's origin.
+`baseURL` sets a trusted origin and optional path prefix. For example,
+`createConversation(id, { baseURL: "/preview" })` uses
+`/preview/api/norilu/conversations`. An absolute URL such as
+`https://chat.example.com/preview` works with a CORS-enabled adapter. If the
+adapter uses cross-origin cookies, explicitly set `credentials: "include"`
+and configure credentialed CORS for the application's origin. Expose the
+`Retry-After` header on the adapter to make it available cross-origin.
 
 ## Use it with React
 

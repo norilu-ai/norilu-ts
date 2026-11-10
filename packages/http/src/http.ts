@@ -9,13 +9,57 @@ import {
 import { createParser } from "eventsource-parser";
 
 export interface HTTPTransportOptions {
+  /** Trusted application adapter URL or same-origin path prefix. Defaults to the page origin. */
+  baseURL?: string;
+  /** Defaults to same-origin. Use include only for a trusted credentialed CORS adapter. */
+  credentials?: RequestCredentials;
   csrfToken?: () => string;
 }
 
 export class ChatHTTPError extends ChatTransportError {
-  constructor(readonly status: number) {
+  constructor(
+    readonly status: number,
+    readonly code?: string,
+    /** Delay in seconds, when supplied by the application. */
+    readonly retryAfter?: number,
+  ) {
     super("The application returned HTTP " + status, status >= 400 && status < 500);
   }
+}
+
+function adapterURL(baseURL: string): { prefix: string; mode: RequestMode } {
+  if (!baseURL) return { prefix: "", mode: "same-origin" };
+  if (/[\u0000-\u0020\u007f\\?#]/u.test(baseURL) || baseURL.startsWith("//")) {
+    throw new Error("Invalid application adapter base URL");
+  }
+  const relative = baseURL.startsWith("/");
+  if (!relative && !/^https?:\/\//i.test(baseURL)) {
+    throw new Error("Use an absolute URL or a same-origin path for the application adapter");
+  }
+  const url = new URL(baseURL, relative ? "https://norilu.invalid" : undefined);
+  const loopback = url.hostname === "localhost" || url.hostname === "[::1]" || /^127(?:\.\d{1,3}){3}$/.test(url.hostname);
+  if (url.username || url.password || (url.protocol !== "https:" && !loopback)) {
+    throw new Error("The application adapter requires HTTPS or a loopback address, without credentials");
+  }
+  const path = url.pathname.replace(/\/+$/, "");
+  if (relative && path.startsWith("//")) throw new Error("Invalid application adapter base URL");
+  return {
+    prefix: relative ? path : url.origin + path,
+    mode: relative || url.origin === globalThis.location?.origin ? "same-origin" : "cors",
+  };
+}
+
+async function rateLimit(response: Response): Promise<ChatHTTPError> {
+  const header = response.headers.get("retry-after");
+  const seconds = header !== null && /^\d+$/.test(header) ? Number(header) : NaN;
+  let code: string | undefined;
+  if (response.headers.get("content-type")?.split(";")[0].trim().toLowerCase() === "application/json") {
+    const value: unknown = (await response.json().catch(() => null))?.error?.code;
+    if (typeof value === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(value)) code = value;
+  } else {
+    void response.body?.cancel().catch(() => {});
+  }
+  return new ChatHTTPError(429, code, Number.isSafeInteger(seconds) ? seconds : undefined);
 }
 
 async function readReply(response: Response, onUpdate: (event: ChatUpdate) => void): Promise<Turn> {
@@ -59,17 +103,23 @@ async function readReply(response: Response, onUpdate: (event: ChatUpdate) => vo
   }
 }
 
-/** Talks to the signed-in application's same-origin chat routes. */
-export function createHTTPTransport({ csrfToken }: HTTPTransportOptions = {}): ChatTransport {
+/** Talks to the signed-in application's chat routes. */
+export function createHTTPTransport({
+  baseURL = "",
+  credentials = "same-origin",
+  csrfToken,
+}: HTTPTransportOptions = {}): ChatTransport {
+  const { prefix, mode } = adapterURL(baseURL);
   async function request(id: string, suffix: string, init: RequestInit): Promise<Response> {
-    const response = await fetch("/api/norilu/conversations/" + encodeURIComponent(id) + suffix, {
+    const response = await fetch(prefix + "/api/norilu/conversations/" + encodeURIComponent(id) + suffix, {
       ...init,
-      credentials: "same-origin",
-      mode: "same-origin",
+      credentials,
+      mode,
       redirect: "error",
       cache: "no-store",
     });
     if (!response.ok) {
+      if (response.status === 429) throw await rateLimit(response);
       void response.body?.cancel().catch(() => {});
       throw new ChatHTTPError(response.status);
     }

@@ -1,4 +1,4 @@
-import { createConversationStore, type ConversationStore } from "@norilu/core";
+import { createConversationStore, type ConversationStore, type ConversationStoreOptions } from "@norilu/core";
 import { createHTTPTransport, type HTTPTransportOptions } from "./http.js";
 
 export { OutcomeUnknownError } from "@norilu/core";
@@ -6,6 +6,8 @@ export type { ChatMessage, ConversationState, ConversationStore } from "@norilu/
 export type { ChatStep, Conversation, ToolCall, Turn } from "@norilu/protocol";
 export { ChatHTTPError, createHTTPTransport, type HTTPTransportOptions } from "./http.js";
 
-export function createConversation(id: string, options?: HTTPTransportOptions): ConversationStore {
-  return createConversationStore(id, createHTTPTransport(options));
+export type ConversationOptions = HTTPTransportOptions & ConversationStoreOptions;
+
+export function createConversation(id: string, options?: ConversationOptions): ConversationStore {
+  return createConversationStore(id, createHTTPTransport(options), options);
 }

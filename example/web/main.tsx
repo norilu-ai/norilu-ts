@@ -1,4 +1,4 @@
-import { createConversation } from "@norilu/client";
+import { ChatHTTPError, createConversation } from "@norilu/client";
 import { useChat, useChatInput } from "@norilu/react";
 import { createRoot } from "react-dom/client";
 
@@ -19,7 +19,7 @@ const toolStatuses = {
 };
 
 // docs:start conversation-store
-const chat = createConversation(id);
+const chat = createConversation(id, { followActive: true });
 const refresh = () => void chat.refresh().catch(() => {});
 refresh();
 // docs:end
@@ -28,12 +28,19 @@ function ProjectChat() {
   const state = useChat(chat);
   const { input, handleInputChange, handleSubmit } = useChatInput(state);
   const savedStatus = state.conversation?.status;
+  const error = state.error;
+  let errorMessage = error?.message;
+  if (error instanceof ChatHTTPError && error.status === 429) {
+    errorMessage = error.code === "daily_turn_limit"
+      ? "This demo reached its daily message limit."
+      : "This demo reached a request or conversation limit.";
+  }
   let status = "Ready";
   if (state.phase === "unconfirmed") status = "Reply unconfirmed. Check the saved reply.";
   else if (state.phase === "error") status = "The request failed.";
-  else if (state.phase === "loading") status = "Loading…";
   else if (state.phase === "sending") status = "Sending…";
   else if (state.phase === "working" || savedStatus === "in_progress") status = "Working…";
+  else if (state.phase === "loading") status = "Loading…";
   else if (savedStatus === "requires_action") status = "Waiting for approval in Norilu.";
   else if (savedStatus === "waiting") status = "Waiting to resume.";
   else if (savedStatus === "failed") status = "The reply failed.";
@@ -70,7 +77,7 @@ function ProjectChat() {
         ))}
       </div>
       <p role="status">{status}</p>
-      {state.error && state.phase !== "unconfirmed" && <p role="alert">{state.error.message}</p>}
+      {errorMessage && state.phase !== "unconfirmed" && <p role="alert">{errorMessage}</p>}
       <form onSubmit={handleSubmit}>
         <label htmlFor="message">Ask about your project</label>{" "}
         <input
