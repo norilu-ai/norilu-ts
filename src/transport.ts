@@ -47,7 +47,7 @@ export interface Transport {
   request(path: string, init?: RequestInit): Promise<Response>;
   dispose(): void;
   revoke(): void;
-  revoke(): void;
+  assertActive(): void;
 }
 export function createTransport(options: ClientOptions): Transport {
   const base = new URL(options.baseUrl ?? "https://app.norilu.com");
@@ -65,7 +65,7 @@ export function createTransport(options: ClientOptions): Transport {
   let cached: { token: string; expiresAt?: number } | undefined;
   let pending: Promise<{ token: string; expiresAt?: number }> | undefined;
   let revoked = false;
-  const token = async () => {
+  const assertActive = () => {
     lifetime.signal.throwIfAborted();
     if (revoked)
       throw new NoriluClientError(
@@ -73,6 +73,9 @@ export function createTransport(options: ClientOptions): Transport {
         "token_revoked",
         "This client token was revoked. Create a new client after authenticating again.",
       );
+  };
+  const token = async () => {
+    assertActive();
     if (cached && (cached.expiresAt === undefined || cached.expiresAt > Date.now() + 30_000))
       return cached.token;
     pending ??= options.getToken().then((value) => {
@@ -95,15 +98,19 @@ export function createTransport(options: ClientOptions): Transport {
       lifetime.signal.throwIfAborted();
       return { token: credential, expiresAt };
     });
+    const current = pending;
     try {
-      cached = await pending;
-      return cached.token;
+      const next = await current;
+      assertActive();
+      cached = next;
+      return next.token;
     } finally {
-      pending = undefined;
+      if (pending === current) pending = undefined;
     }
   };
   return {
     signal: lifetime.signal,
+    assertActive,
     async request(path: string, init: RequestInit = {}) {
       for (let attempt = 0; attempt < 2; attempt++) {
         const credential = await token();
@@ -112,6 +119,7 @@ export function createTransport(options: ClientOptions): Transport {
         const signal = init.signal
           ? AbortSignal.any([lifetime.signal, init.signal])
           : lifetime.signal;
+        assertActive();
         const response = await fetcher(baseUrl + "/api/embed/v1" + path, {
           ...init,
           headers,
@@ -120,7 +128,7 @@ export function createTransport(options: ClientOptions): Transport {
           redirect: "error",
           cache: "no-store",
         });
-        lifetime.signal.throwIfAborted();
+        assertActive();
         if (response.ok) return response;
         const error = await httpError(response);
         if (error.status === 401 && error.code === "token_revoked") {

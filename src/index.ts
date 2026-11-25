@@ -201,6 +201,7 @@ function snapshotState(snapshot: ThreadSnapshot): ThreadState {
       ? { turnId: last.id, calls: last.result.approvals, canApprove: snapshot.can_approve }
       : null;
   const waiting =
+    last?.error?.code === "execution_waiting" ||
     snapshot.session.recovery?.status === "waiting" ||
     snapshot.session.recovery?.status === "blocked";
   return {
@@ -241,7 +242,7 @@ export function createNoriluClient(options: ClientOptions) {
     nextCursor: null,
   });
   const remember = (summary: ThreadSummary) => {
-    transport.signal.throwIfAborted();
+    transport.assertActive();
     const state = listStore.getSnapshot();
     const index = state.threads.findIndex(({ id }) => id === summary.id);
     const threads = [...state.threads];
@@ -265,6 +266,7 @@ export function createNoriluClient(options: ClientOptions) {
       )
         throw new NoriluClientError(0, "invalid_response", "Invalid thread list");
       const page: ThreadPage = { data: value.data, next_cursor: value.next_cursor };
+      transport.assertActive();
       const existing = after ? listStore.getSnapshot().threads : [];
       listStore.set({
         threads: [
@@ -305,6 +307,7 @@ export function createNoriluClient(options: ClientOptions) {
     },
     async delete(id: string) {
       await transport.request("/threads/" + identifier(id), { method: "DELETE" });
+      transport.assertActive();
       const state = listStore.getSnapshot();
       listStore.set({ ...state, threads: state.threads.filter((item) => item.id !== id) });
       for (const handle of handles) if (handle.getSnapshot().threadId === id) handle.dispose();
@@ -313,7 +316,7 @@ export function createNoriluClient(options: ClientOptions) {
   return {
     threads,
     thread({ agentId, threadId }: { agentId: string; threadId?: string }): ThreadClient {
-      transport.signal.throwIfAborted();
+      transport.assertActive();
       if (!agentId) throw new Error("agentId is required");
       const handle = createThread(transport, agentId, threadId, threads, () =>
         handles.delete(handle),
@@ -366,7 +369,7 @@ function createThread(
   };
   const begin = () => {
     lifetime.signal.throwIfAborted();
-    transport.signal.throwIfAborted();
+    transport.assertActive();
     if (busy) throw new Error("A thread request is already active");
     busy = true;
   };
@@ -397,6 +400,7 @@ function createThread(
   };
   const consume = async (response: Response) => {
     await readStream(response, (event: ChatEvent) => {
+      transport.assertActive();
       const state = store.getSnapshot(),
         stream = state.activeStream ?? active();
       switch (event.type) {
@@ -456,7 +460,7 @@ function createThread(
                 ? {
                     turnId: result.id,
                     calls: result.approvals,
-                    canApprove: result.approvals.every(({ arguments: args }) => args !== null),
+                    canApprove: result.can_approve,
                   }
                 : null,
             messages: [...state.messages.filter(({ id }) => id !== message.id), message],
@@ -522,6 +526,7 @@ function createThread(
         if (!previous.threadId) return;
         set({ ...previous, status: "loading", error: null });
         const snapshot = readSnapshot(await (await request("")).json(), agentId, previous.threadId);
+        transport.assertActive();
         set(snapshotState(snapshot));
       } catch (cause) {
         fail(cause, previous.status === "unconfirmed");
@@ -532,8 +537,8 @@ function createThread(
     },
     async send(input, options = {}) {
       input = input.trim();
-      if (!input || input.length > 64000)
-        throw new Error("Enter a message of 1 to 64,000 characters");
+      if (!input || input.length > 8000)
+        throw new Error("Enter a message of 1 to 8,000 characters");
       if (["unconfirmed", "requires_action", "waiting"].includes(store.getSnapshot().status))
         throw new Error("Resolve or refresh the current turn before sending again");
       begin();
@@ -616,6 +621,7 @@ function createThread(
         "/issues",
         jsonRequest({
           turn_id: turnId,
+          idempotency_key: crypto.randomUUID(),
           reason,
           ...(expectedBehavior === undefined ? {} : { expected_behavior: expectedBehavior }),
         }),
@@ -631,7 +637,10 @@ function createThread(
       }
     },
     async downloadArtifact(artifactId) {
-      return (await request("/artifacts/" + identifier(artifactId))).blob();
+      const file = await (await request("/artifacts/" + identifier(artifactId))).blob();
+      transport.assertActive();
+      lifetime.signal.throwIfAborted();
+      return file;
     },
     dispose() {
       lifetime.abort();
@@ -648,9 +657,14 @@ function createThread(
       await request("/files", {
         method: "POST",
         body: file,
-        headers: { "Content-Type": "application/octet-stream", "x-norilu-file-name": name },
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "x-norilu-file-name": encodeURIComponent(name),
+        },
       })
     ).json();
+    transport.assertActive();
+    lifetime.signal.throwIfAborted();
     if (!isArtifact(value))
       throw new NoriluClientError(0, "invalid_response", "Invalid uploaded file response");
     return value;

@@ -3,7 +3,7 @@ import { once } from "node:events";
 import { setImmediate } from "node:timers/promises";
 export const agentId = "def_billing";
 export const summary = {
-  id: "thr_1",
+  id: "thr_11111111-1111-1111-1111-111111111111",
   agent_id: agentId,
   space: "cs_acme",
   user: "usr_1",
@@ -19,6 +19,7 @@ export const snapshot = (turns = [], status = "idle", extra = {}) => ({
 });
 export const usage = { requests: 1, input_tokens: 5, output_tokens: 3, total_tokens: 8 };
 export const result = (extra = {}) => ({
+  can_approve: true,
   id: "turn_1",
   session_id: "sess_private",
   status: "completed",

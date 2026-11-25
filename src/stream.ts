@@ -49,7 +49,7 @@ function isActivity(value: unknown): value is ToolActivity {
     typeof value.tool_name === "string" &&
     typeof value.created_at === "number" &&
     ["started", "returned", "result", "failed", "interrupted"].includes(String(value.phase)) &&
-    typeof value.detail === "string" &&
+    value.detail === "" &&
     typeof value.truncated === "boolean" &&
     (value.kind === undefined || value.kind === "specialist") &&
     (value.response_index === undefined ||
@@ -84,6 +84,7 @@ export function isArtifact(value: unknown): value is Artifact {
 function isResult(value: unknown): value is TurnResult {
   return (
     isRecord(value) &&
+    typeof value.can_approve === "boolean" &&
     typeof value.id === "string" &&
     typeof value.session_id === "string" &&
     ["completed", "requires_action"].includes(String(value.status)) &&
@@ -93,7 +94,7 @@ function isResult(value: unknown): value is TurnResult {
     (value.artifacts === undefined ||
       (Array.isArray(value.artifacts) && value.artifacts.every(isArtifact))) &&
     Array.isArray(value.items) &&
-    value.items.every(isJson) &&
+    value.items.length === 0 &&
     isRecord(value.usage) &&
     Object.values(value.usage).every(isJson) &&
     Array.isArray(value.approvals) &&

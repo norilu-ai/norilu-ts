@@ -50,7 +50,7 @@ test("direct HTTP: create, canonical fragmented SSE, exact mixed approvals and s
         { fragmented: true },
       );
     }
-    assert.equal(req.path, "/threads/thr_1/decisions");
+    assert.equal(req.path, "/threads/thr_11111111-1111-1111-1111-111111111111/decisions");
     assert.equal(req.body.turn_id, "turn_1");
     assert.deepEqual(req.body.decisions, [
       { call_id: "call_1", approve: true },
@@ -137,7 +137,10 @@ for (const approved of [true, false])
       });
       const client = createNoriluClient(options(baseUrl));
       t.after(() => client.dispose());
-      const thread = client.thread({ agentId, threadId: "thr_1" });
+      const thread = client.thread({
+        agentId,
+        threadId: "thr_11111111-1111-1111-1111-111111111111",
+      });
       await thread.refresh();
       await (approved ? thread.approveAll() : thread.denyAll());
       await assert.rejects(thread.approveAll(), /No pending approval/);
@@ -164,7 +167,7 @@ test("JSON fragments and UI previews stay separate from final typed output and h
   });
   const client = createNoriluClient(options(baseUrl));
   t.after(() => client.dispose());
-  const thread = client.thread({ agentId, threadId: "thr_1" });
+  const thread = client.thread({ agentId, threadId: "thr_11111111-1111-1111-1111-111111111111" });
   await thread.refresh();
   const selection = thread.store.select(
     (s) => s.messages.slice(0, 2),
@@ -218,7 +221,7 @@ test("disconnect never retries writes; refresh recovers authoritative turns and 
   });
   const client = createNoriluClient(options(baseUrl));
   t.after(() => client.dispose());
-  const thread = client.thread({ agentId, threadId: "thr_1" });
+  const thread = client.thread({ agentId, threadId: "thr_11111111-1111-1111-1111-111111111111" });
   await assert.rejects(thread.send("Hello", { idempotencyKey: "stable_key" }), {
     code: "stream_interrupted",
   });
@@ -251,7 +254,7 @@ test("expiry refresh is once and preserves write payload; revocation never calls
     options(baseUrl, { getToken: async () => "nrl_bt_" + ++minted }),
   );
   t.after(() => client.dispose());
-  const thread = client.thread({ agentId, threadId: "thr_1" });
+  const thread = client.thread({ agentId, threadId: "thr_11111111-1111-1111-1111-111111111111" });
   await thread.send("Hello", { idempotencyKey: "expiry_key" });
   assert.equal(minted, 2);
   assert.deepEqual(requests[0].body, requests[1].body);
@@ -278,16 +281,18 @@ test("token metadata proactively refreshes, concurrent reads share minting, secr
     }),
   );
   t.after(() => client.dispose());
-  const a = client.threads.get("thr_1"),
-    b = client.threads.get("thr_1");
+  const a = client.threads.get("thr_11111111-1111-1111-1111-111111111111"),
+    b = client.threads.get("thr_11111111-1111-1111-1111-111111111111");
   release();
   await Promise.all([a, b]);
   assert.equal(minted, 1);
-  await client.threads.get("thr_1");
+  await client.threads.get("thr_11111111-1111-1111-1111-111111111111");
   assert.equal(minted, 2);
   for (const credential of ["nrl_sk_secret", "nrl_agent_old", "nrl_mgmt_secret"]) {
     const bad = createNoriluClient(options(baseUrl, { getToken: async () => credential }));
-    await assert.rejects(bad.threads.get("thr_1"), { code: "invalid_client_token" });
+    await assert.rejects(bad.threads.get("thr_11111111-1111-1111-1111-111111111111"), {
+      code: "invalid_client_token",
+    });
     bad.dispose();
   }
   assert.equal(requests.length, 3);
@@ -296,18 +301,26 @@ test("token metadata proactively refreshes, concurrent reads share minting, secr
 test("permission redaction guards approvals and keeps safe pending identities", async (t) => {
   const pending = result({
     status: "requires_action",
+    can_approve: false,
     approvals: [{ call_id: "call_1", name: "refund", arguments: null }],
   });
-  const { baseUrl, requests } = await fixture(t, (_req, res) =>
-    json(res, snapshot([saved(pending)], "requires_action", { can_approve: false })),
+  const { baseUrl, requests } = await fixture(t, (req, res) =>
+    req.method === "GET"
+      ? json(res, snapshot([saved(pending)], "requires_action", { can_approve: false }))
+      : events(res, [begin, { type: "turn.requires_action", turn: pending }]),
   );
   const client = createNoriluClient(options(baseUrl));
   t.after(() => client.dispose());
-  const thread = client.thread({ agentId, threadId: "thr_1" });
+  const thread = client.thread({ agentId, threadId: "thr_11111111-1111-1111-1111-111111111111" });
   await thread.refresh();
   assert.equal(thread.getSnapshot().pendingApproval.calls[0].arguments, null);
   await assert.rejects(thread.approveAll(), { code: "approval_permission_required" });
   assert.equal(requests.length, 1);
+  const live = client.thread({ agentId, threadId: "thr_11111111-1111-1111-1111-111111111111" });
+  await live.send("Review");
+  assert.equal(live.getSnapshot().pendingApproval.canApprove, false);
+  await assert.rejects(live.denyAll(), { code: "approval_permission_required" });
+  assert.equal(requests.length, 2);
 });
 
 test("HTTP errors preserve machine codes and Retry-After, and uncertain gateway failures block new writes", async (t) => {
@@ -317,7 +330,7 @@ test("HTTP errors preserve machine codes and Retry-After, and uncertain gateway 
   );
   const client = createNoriluClient(options(baseUrl));
   t.after(() => client.dispose());
-  const thread = client.thread({ agentId, threadId: "thr_1" });
+  const thread = client.thread({ agentId, threadId: "thr_11111111-1111-1111-1111-111111111111" });
   await assert.rejects(
     thread.send("Hello"),
     (error) =>
@@ -339,7 +352,7 @@ test("thread resources, binary file ownership references, authorized artifacts a
         : json(res, snapshot(), 201);
     if (req.path.endsWith("/files")) {
       assert.equal(req.headers["content-type"], "application/octet-stream");
-      assert.equal(req.headers["x-norilu-file-name"], "invoice.txt");
+      assert.equal(decodeURIComponent(req.headers["x-norilu-file-name"]), "請求%.txt");
       assert.equal(req.bytes.toString(), "Invoice");
       return json(res, artifact, 201);
     }
@@ -352,8 +365,11 @@ test("thread resources, binary file ownership references, authorized artifacts a
       return res.end("Invoice");
     }
     if (req.path.endsWith("/issues")) {
+      assert.equal(typeof req.body.idempotency_key, "string");
+      assert.ok(req.body.idempotency_key.length >= 8);
       assert.deepEqual(req.body, {
         turn_id: "turn_1",
+        idempotency_key: req.body.idempotency_key,
         reason: "Wrong invoice",
         expected_behavior: "Confirm its ID",
       });
@@ -370,7 +386,7 @@ test("thread resources, binary file ownership references, authorized artifacts a
   await client.threads.list();
   assert.equal(client.threads.getSnapshot().threads.length, 1);
   const thread = client.thread({ agentId });
-  const uploaded = await thread.uploadFile(new Blob(["Invoice"]), "invoice.txt");
+  const uploaded = await thread.uploadFile(new Blob(["Invoice"]), "請求%.txt");
   assert.equal(uploaded.id, artifact.id);
   await thread.send("Read invoice", { fileIds: [uploaded.id] });
   await thread.refresh();
@@ -380,8 +396,8 @@ test("thread resources, binary file ownership references, authorized artifacts a
     reason: "Wrong invoice",
     expectedBehavior: "Confirm its ID",
   });
-  await client.threads.get("thr_1");
-  await client.threads.delete("thr_1");
+  await client.threads.get("thr_11111111-1111-1111-1111-111111111111");
+  await client.threads.delete("thr_11111111-1111-1111-1111-111111111111");
   assert.equal(client.threads.getSnapshot().threads.length, 0);
   assert.ok(requests.every(({ headers }) => headers.authorization === "Bearer " + token));
 });
@@ -416,7 +432,7 @@ test("cancel is independent of active stream; disposal clears state and aborts a
     res.flushHeaders();
   });
   const client = createNoriluClient(options(baseUrl));
-  const thread = client.thread({ agentId, threadId: "thr_1" });
+  const thread = client.thread({ agentId, threadId: "thr_11111111-1111-1111-1111-111111111111" });
   const sending = thread.send("Run");
   await started;
   await thread.cancel();
@@ -452,7 +468,7 @@ test("stale approvals require an authoritative refresh before another decision",
   });
   const client = createNoriluClient(options(baseUrl));
   t.after(() => client.dispose());
-  const thread = client.thread({ agentId, threadId: "thr_1" });
+  const thread = client.thread({ agentId, threadId: "thr_11111111-1111-1111-1111-111111111111" });
   await thread.refresh();
   await assert.rejects(thread.approveAll(), { code: "approval_stale" });
   assert.equal(thread.getSnapshot().status, "unconfirmed");
@@ -474,7 +490,7 @@ test("expiry rejection retries at most once and live revocation never remints a 
     options(baseUrl, { getToken: async () => "nrl_bt_" + ++minted }),
   );
   t.after(() => client.dispose());
-  const thread = client.thread({ agentId, threadId: "thr_1" });
+  const thread = client.thread({ agentId, threadId: "thr_11111111-1111-1111-1111-111111111111" });
   await assert.rejects(thread.send("First"), { code: "token_expired" });
   assert.equal(requests.length, 2);
   assert.equal(minted, 2);
@@ -521,7 +537,7 @@ test("malformed JSON frames and missing terminal frames are uncertain, and waiti
   });
   const client = createNoriluClient(options(baseUrl));
   t.after(() => client.dispose());
-  const thread = client.thread({ agentId, threadId: "thr_1" });
+  const thread = client.thread({ agentId, threadId: "thr_11111111-1111-1111-1111-111111111111" });
   await assert.rejects(thread.send("Invalid"), { code: "invalid_response" });
   assert.equal(thread.getSnapshot().status, "unconfirmed");
   await thread.refresh();
@@ -554,4 +570,73 @@ test("thread creation retries retain their identity and terminal tool results ca
   assert.equal(creationKeys.length, 2);
   assert.equal(creationKeys[0], creationKeys[1]);
   assert.equal(thread.getSnapshot().messages.at(-1).toolCalls[0].status, "failed");
+});
+
+test("revocation fences an already pending token refresh before any new request can dispatch", async (t) => {
+  const oldReceived = Promise.withResolvers(),
+    revokeOld = Promise.withResolvers(),
+    refreshStarted = Promise.withResolvers(),
+    refreshed = Promise.withResolvers();
+  let minted = 0;
+  const { baseUrl, requests } = await fixture(t, async (req, res) => {
+    if (req.headers.authorization === "Bearer nrl_bt_old") {
+      oldReceived.resolve();
+      await revokeOld.promise;
+      return error(res, "token_revoked");
+    }
+    return json(res, { data: [summary], next_cursor: null });
+  });
+  const client = createNoriluClient(
+    options(baseUrl, {
+      getToken: async () => {
+        if (++minted === 1) return { token: "nrl_bt_old", expires_at: Date.now() + 10_000 };
+        refreshStarted.resolve();
+        return refreshed.promise;
+      },
+    }),
+  );
+  t.after(() => client.dispose());
+  const old = assert.rejects(client.threads.get("thr_11111111-1111-1111-1111-111111111111"), {
+    code: "token_revoked",
+  });
+  await oldReceived.promise;
+  const refresh = client.threads.list();
+  await refreshStarted.promise;
+  revokeOld.resolve();
+  await old;
+  refreshed.resolve({ token: "nrl_bt_new", expires_at: Date.now() + 300_000 });
+  await assert.rejects(refresh, { code: "token_revoked" });
+  await assert.rejects(client.threads.list(), { code: "token_revoked" });
+  assert.equal(requests.length, 1);
+  assert.equal(minted, 2);
+  assert.deepEqual(client.threads.getSnapshot().threads, []);
+});
+
+test("a response already buffered by an injected transport cannot restore a disposed list", async (t) => {
+  const buffered = Promise.withResolvers(),
+    release = Promise.withResolvers();
+  const { baseUrl } = await fixture(t, (_req, res) =>
+    json(res, { data: [summary], next_cursor: null }),
+  );
+  const client = createNoriluClient(
+    options(baseUrl, {
+      transport: async (...args) => {
+        const response = await fetch(...args),
+          read = response.json.bind(response);
+        response.json = async () => {
+          const value = await read();
+          buffered.resolve();
+          await release.promise;
+          return value;
+        };
+        return response;
+      },
+    }),
+  );
+  const loading = client.threads.list();
+  await buffered.promise;
+  client.dispose();
+  release.resolve();
+  await assert.rejects(loading, { name: "AbortError" });
+  assert.deepEqual(client.threads.getSnapshot().threads, []);
 });

@@ -16,7 +16,7 @@ export interface ToolActivity {
   response_index?: number;
   created_at: number;
   phase: "started" | "returned" | "result" | "failed" | "interrupted";
-  detail: string;
+  detail: "";
   truncated: boolean;
 }
 export interface GenerativeReply {
@@ -27,11 +27,12 @@ export interface GenerativeReply {
   ui: string;
 }
 export interface TurnResult {
+  can_approve: boolean;
   id: string;
   session_id: string;
   status: "completed" | "requires_action";
   output: FinalOutput;
-  items: Json[];
+  items: never[];
   approvals: PendingToolCall[];
   usage: Record<string, Json>;
   artifacts?: Artifact[];
