@@ -20,12 +20,15 @@ for (const format of ["esm", "cjs"]) {
     "dist/" + format + "/package.json",
     JSON.stringify({ type: format === "esm" ? "module" : "commonjs" }) + "\n",
   );
-  // Source imports stay extensionless; the ESM artifact uses native Node-resolvable specifiers.
+  // Native ESM needs extensions in imports and emitted import() type queries.
   if (format === "esm")
     for (const file of await readdir("dist/esm")) {
       if (!file.endsWith(".js") && !file.endsWith(".d.ts")) continue;
       const path = join("dist/esm", file);
       const content = await readFile(path, "utf8");
-      await writeFile(path, content.replace(/(from\s+["'])(\.\.?\/[^"']+)(["'])/g, "$1$2.js$3"));
+      await writeFile(
+        path,
+        content.replace(/\b(from\s+["']|import\s*\(\s*["'])(\.\.?\/[^"']+)(["'])/g, "$1$2.js$3"),
+      );
     }
 }

@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { createRequire } from "node:module";
-import { readFile } from "node:fs/promises";
+import { readFile, mkdtemp, mkdir, symlink, writeFile, rm } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { createNoriluClient, NoriluClientError } from "../dist/esm/index.js";
 import {
   agentId,
@@ -467,6 +471,52 @@ test("publishable CommonJS and ESM artifacts contain no browser-only globals", a
   for (const file of ["index", "theme", "transport", "stream", "store"]) {
     const source = await readFile(new URL("../dist/esm/" + file + ".js", import.meta.url), "utf8");
     assert.doesNotMatch(source, /\b(?:window|document|localStorage|sessionStorage)\b/);
+  }
+  const directory = await mkdtemp(join(tmpdir(), "norilu-client-consumer-"));
+  try {
+    await mkdir(join(directory, "node_modules/@norilu"), { recursive: true });
+    await symlink(
+      fileURLToPath(new URL("../", import.meta.url)),
+      join(directory, "node_modules/@norilu/client"),
+      "dir",
+    );
+    await writeFile(
+      join(directory, "package.json"),
+      JSON.stringify({ private: true, type: "module" }),
+    );
+    await writeFile(
+      join(directory, "esm.mts"),
+      'import {createNoriluClient} from "@norilu/client"; const client=createNoriluClient({getToken:async()=>"nrl_bt_test"}); client.threads.getSnapshot();',
+    );
+    await writeFile(
+      join(directory, "cjs.cts"),
+      'import client = require("@norilu/client"); import type {ThreadSnapshot,OperationReceipt} from "@norilu/client/contract"; const value:ThreadSnapshot|null=null; const operation:OperationReceipt|null=null; void value; void operation; client.createNoriluClient({getToken:async()=>"nrl_bt_test"});',
+    );
+    execFileSync(
+      process.execPath,
+      [
+        fileURLToPath(new URL("../node_modules/typescript/bin/tsc", import.meta.url)),
+        "--noEmit",
+        "--strict",
+        "--target",
+        "ES2022",
+        "--module",
+        "NodeNext",
+        "--moduleResolution",
+        "NodeNext",
+        "--lib",
+        "ES2022",
+        "--types",
+        "node",
+        "--typeRoots",
+        fileURLToPath(new URL("../node_modules/@types", import.meta.url)),
+        join(directory, "esm.mts"),
+        join(directory, "cjs.cts"),
+      ],
+      { cwd: directory, encoding: "utf8" },
+    );
+  } finally {
+    await rm(directory, { recursive: true, force: true });
   }
 });
 
