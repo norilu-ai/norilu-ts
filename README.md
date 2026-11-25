@@ -34,10 +34,26 @@ Writes are never automatically replayed after a network error or interrupted str
 
 Pure theme helpers are exported: `resolveNoriluTheme(local, space, colorScheme)`, `computeAccentForeground(accent)`, `contrastRatio(a, b)` and `themeToCssVars(resolved)`. JSON tokens contain hex colors and numeric dimensions. Merge order is defaults, space, local (including selected scheme layers). Unreadable accent foregrounds are corrected to WCAG AA contrast. Font URLs allow only the HTTPS Google Fonts stylesheet endpoints; this package does not load fonts or apply styles. Schema, dashboard persistence, remote delivery, React styling and widget integration remain separate responsibilities under #579.
 
-This preview targets the browser API in #564/#568. The HTTP/SSE suite exercises a local real HTTP fixture. End-to-end staging verification against the deployed token/browser API remains a release gate until that API is available; passing fixtures do not establish backend authorization or deployment readiness.
+This preview targets the browser API in #564/#568. The standalone HTTP/SSE suite validates the generated browser contract. The source repository also exercises this client through real Node HTTP requests into the candidate gateway, account database and scripted engine, including native requests without an Origin, file uploads, exact approval/denial, visitor projection and revocation. These tests use synthetic accounts and no provider keys. Authenticated deployed-runtime verification remains a release gate: the current shared review environment has billing/customer-space runtime delivery disabled. Local integration results do not establish deployed readiness.
 
 ```sh
 npm ci
 npm run check
 npm pack --dry-run
+```
+
+Wire types are generated from the canonical `browser-v1.openapi.json` with pinned `openapi-typescript`. Source CI regenerates that document with the backend producer and rejects drift. Run `npm run generate:contract` after updating that document; `npm run check:contract` detects generated-type drift.
+
+After a lost write response, `pendingOperation` exposes the original request key and kind. `refresh()` checks that operation's receipt and the saved turn before allowing a fresh action. Unknown or missing receipts, and an explicit `write_outcome_unknown` failure, remain unconfirmed. Inspect the recorded outcome instead of resubmitting the intent.
+
+The core requires Fetch with readable response streams, AbortController/AbortSignal.any, TextEncoder/TextDecoder, Blob, and a secure `crypto.randomUUID` for automatically generated idempotency keys. A native app can supply its Fetch adapter through `transport`; its backend must mint an explicit mobile token for requests without an Origin. No React Native or Expo runtime has been verified in this change. In an Expo app, install [Expo Crypto](https://docs.expo.dev/versions/latest/sdk/crypto/) with `npx expo install expo-crypto` and install its secure UUID implementation before creating the client when the runtime lacks one:
+
+```ts
+import { randomUUID } from "expo-crypto";
+
+if (!globalThis.crypto?.randomUUID) {
+  const crypto = globalThis.crypto ?? {};
+  Object.defineProperty(crypto, "randomUUID", { value: randomUUID });
+  if (!globalThis.crypto) Object.defineProperty(globalThis, "crypto", { value: crypto });
+}
 ```

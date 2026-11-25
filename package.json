@@ -27,14 +27,18 @@
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && node --test test/*.test.mjs",
-    "check": "npm run format:check && npm run typecheck && npm test"
+    "check": "npm run format:check && npm run check:contract && npm run typecheck && npm test",
+    "generate:contract": "node scripts/generate-contract.mjs",
+    "check:contract": "node scripts/generate-contract.mjs --check"
   },
   "dependencies": {
     "eventsource-parser": "3.1.1"
   },
   "devDependencies": {
-    "typescript": "5.9.3",
+    "@cfworker/json-schema": "4.1.1",
+    "@types/node": "24.10.1",
+    "openapi-typescript": "7.13.0",
     "oxfmt": "0.71.0",
-    "@types/node": "24.10.1"
+    "typescript": "5.9.3"
   }
 }

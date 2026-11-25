@@ -1,5 +1,9 @@
 import type {
   Artifact,
+  MessageRequest,
+  DecisionRequest,
+  IssueRequest,
+  OperationReceipt,
   Decision,
   FinalOutput,
   GenerativeReply,
@@ -21,7 +25,7 @@ import {
   type ClientOptions,
   type Transport,
 } from "./transport";
-import { readSnapshot, readStream, isSummary, isArtifact } from "./stream";
+import { readSnapshot, readStream, isSummary, isArtifact, readOperationReceipt } from "./stream";
 export * from "./contract";
 export * from "./theme";
 export { NoriluClientError, type ClientOptions, type ClientToken } from "./transport";
@@ -63,6 +67,7 @@ export interface ActiveStream {
 }
 export interface ThreadState {
   threadId: string | null;
+  pendingOperation: OperationReceipt | null;
   status:
     | "idle"
     | "loading"
@@ -166,6 +171,8 @@ function assistant(result: TurnResult, activity: ToolActivity[]): ThreadMessage 
     toolCalls: steps(activity, result.approvals),
   };
 }
+const isUnknownWrite = (error: { code: string } | null | undefined) =>
+  error?.code === "write_outcome_unknown";
 function snapshotState(snapshot: ThreadSnapshot): ThreadState {
   const messages: ThreadMessage[] = [];
   for (const turn of snapshot.turns) {
@@ -201,21 +208,26 @@ function snapshotState(snapshot: ThreadSnapshot): ThreadState {
       ? { turnId: last.id, calls: last.result.approvals, canApprove: snapshot.can_approve }
       : null;
   const waiting =
-    last?.error?.code === "execution_waiting" ||
-    snapshot.session.recovery?.status === "waiting" ||
-    snapshot.session.recovery?.status === "blocked";
+    last?.error?.code === "execution_waiting" || snapshot.session.recovery !== undefined;
+  const unknownWrite = isUnknownWrite(last?.error);
   return {
     threadId: snapshot.id,
-    status: pending
-      ? "requires_action"
-      : waiting || snapshot.session.status === "in_progress"
-        ? "waiting"
-        : "idle",
+    pendingOperation: null,
+    status: unknownWrite
+      ? "unconfirmed"
+      : pending
+        ? "requires_action"
+        : waiting || snapshot.session.status === "in_progress"
+          ? "waiting"
+          : "idle",
     messages,
     activeStream: null,
     pendingApproval: pending,
     connectorRequired: null,
-    error: null,
+    error:
+      unknownWrite && last?.error
+        ? new NoriluClientError(0, last.error.code, last.error.message)
+        : null,
   };
 }
 function errorValue(cause: unknown) {
@@ -345,6 +357,7 @@ function createThread(
 ): ThreadClient {
   const empty: ThreadState = {
     threadId: threadId ?? null,
+    pendingOperation: null,
     status: "idle",
     messages: [],
     activeStream: null,
@@ -373,10 +386,13 @@ function createThread(
     if (busy) throw new Error("A thread request is already active");
     busy = true;
   };
-  const creationKey = crypto.randomUUID();
+  let creationKey: string | undefined;
   const ensure = async () => {
     if (!store.getSnapshot().threadId) {
-      const snapshot = await threads.create({ agentId, idempotencyKey: creationKey });
+      const snapshot = await threads.create({
+        agentId,
+        idempotencyKey: (creationKey ??= crypto.randomUUID()),
+      });
       set(snapshotState(snapshot));
     }
   };
@@ -395,6 +411,11 @@ function createThread(
               ? "requires_action"
               : "error",
       pendingApproval: error.code === "token_revoked" ? null : state.pendingApproval,
+      pendingOperation: uncertain || error.status === 409 ? state.pendingOperation : null,
+      messages:
+        !uncertain && error.status !== 409 && state.pendingOperation?.kind === "message"
+          ? state.messages.filter(({ id }) => id !== "user:" + state.pendingOperation?.request_key)
+          : state.messages,
       error,
     });
   };
@@ -409,6 +430,9 @@ function createThread(
             ...state,
             status: "streaming",
             activeStream: { ...stream, turnId: event.turn_id },
+            pendingOperation: state.pendingOperation
+              ? { ...state.pendingOperation, turn_id: event.turn_id, status: "in_progress" }
+              : null,
             messages: state.messages.map((message) =>
               message.role === "user" && message.turnId === null
                 ? { ...message, turnId: event.turn_id }
@@ -455,6 +479,7 @@ function createThread(
             ...state,
             status: result.status === "requires_action" ? "requires_action" : "idle",
             activeStream: null,
+            pendingOperation: null,
             pendingApproval:
               result.status === "requires_action"
                 ? {
@@ -472,10 +497,21 @@ function createThread(
         case "turn.cancelled": {
           const error = new NoriluClientError(0, event.error.code, event.error.message);
           const waiting = event.error.code === "execution_waiting";
+          const unknownWrite = isUnknownWrite(event.error);
           set({
             ...state,
-            status: waiting ? "waiting" : event.type === "turn.cancelled" ? "idle" : "error",
+            status: unknownWrite
+              ? "unconfirmed"
+              : waiting
+                ? "waiting"
+                : event.type === "turn.cancelled"
+                  ? "idle"
+                  : "error",
             activeStream: null,
+            pendingOperation:
+              unknownWrite && state.pendingOperation
+                ? { ...state.pendingOperation, turn_id: event.turn_id, status: "failed" }
+                : null,
             pendingApproval: null,
             messages: [
               ...state.messages.filter(({ id }) => id !== "assistant:" + event.turn_id),
@@ -489,7 +525,7 @@ function createThread(
                 toolCalls: stream.toolCalls,
               },
             ],
-            error: waiting || event.type === "turn.cancelled" ? null : error,
+            error: unknownWrite ? error : waiting || event.type === "turn.cancelled" ? null : error,
           });
           break;
         }
@@ -525,11 +561,51 @@ function createThread(
       try {
         if (!previous.threadId) return;
         set({ ...previous, status: "loading", error: null });
+        let receipt = previous.pendingOperation;
+        if (receipt) {
+          try {
+            const response = await request(
+              "/operations/" + identifier(receipt.request_key) + "?kind=" + receipt.kind,
+            );
+            receipt = readOperationReceipt(await response.json(), receipt);
+          } catch (cause) {
+            if (
+              !(
+                cause instanceof NoriluClientError &&
+                (cause.status === 404 || cause.status === 410)
+              )
+            )
+              throw cause;
+            receipt = { ...receipt, status: "unknown" };
+          }
+        }
         const snapshot = readSnapshot(await (await request("")).json(), agentId, previous.threadId);
         transport.assertActive();
-        set(snapshotState(snapshot));
+        const next = snapshotState(snapshot);
+        if (receipt) {
+          const turn = snapshot.turns.find(({ id }) => id === receipt.turn_id);
+          const confirmed =
+            turn &&
+            receipt.status !== "unknown" &&
+            receipt.status !== "in_progress" &&
+            turn.status === receipt.status;
+          const unknownWrite = next.status === "unconfirmed" || isUnknownWrite(turn?.error);
+          if (!confirmed || unknownWrite) {
+            next.status =
+              !unknownWrite && receipt.status === "in_progress" && turn ? "waiting" : "unconfirmed";
+            if (isUnknownWrite(turn?.error) && turn?.error)
+              next.error = new NoriluClientError(0, turn.error.code, turn.error.message);
+            next.pendingOperation = receipt;
+            next.activeStream = previous.activeStream;
+            const optimistic = previous.messages.find(
+              ({ id }) => id === "user:" + receipt.request_key,
+            );
+            if (optimistic && !turn) next.messages = [...next.messages, optimistic];
+          }
+        }
+        set(next);
       } catch (cause) {
-        fail(cause, previous.status === "unconfirmed");
+        fail(cause, previous.status === "unconfirmed" || previous.pendingOperation !== null);
         throw cause;
       } finally {
         busy = false;
@@ -552,6 +628,7 @@ function createThread(
         set({
           ...state,
           status: "streaming",
+          pendingOperation: { request_key: key, kind: "message", turn_id: null, status: "unknown" },
           activeStream: active(),
           pendingApproval: null,
           error: null,
@@ -563,9 +640,9 @@ function createThread(
         await sendTurn("/messages", {
           input,
           idempotency_key: key,
-          ...(fileIds.length ? { file_ids: fileIds } : {}),
+          file_ids: fileIds,
           stream: true,
-        });
+        } satisfies MessageRequest);
       } finally {
         busy = false;
       }
@@ -591,13 +668,25 @@ function createThread(
       begin();
       try {
         const state = store.getSnapshot();
-        set({ ...state, status: "streaming", activeStream: active(), error: null });
+        const key = options.idempotencyKey ?? crypto.randomUUID();
+        set({
+          ...state,
+          status: "streaming",
+          activeStream: active(),
+          error: null,
+          pendingOperation: {
+            request_key: key,
+            kind: "approval",
+            turn_id: null,
+            status: "unknown",
+          },
+        });
         await sendTurn("/decisions", {
           turn_id: pending.turnId,
           decisions,
-          idempotency_key: options.idempotencyKey ?? crypto.randomUUID(),
+          idempotency_key: key,
           stream: true,
-        });
+        } satisfies DecisionRequest);
       } finally {
         busy = false;
       }
@@ -624,7 +713,7 @@ function createThread(
           idempotency_key: crypto.randomUUID(),
           reason,
           ...(expectedBehavior === undefined ? {} : { expected_behavior: expectedBehavior }),
-        }),
+        } satisfies IssueRequest),
       );
     },
     async uploadFile(file, name) {

@@ -11,9 +11,8 @@ export class NoriluClientError extends Error {
   }
 }
 
-export type ClientToken =
-  | string
-  | { token: string; expiresAt?: string | number; expires_at?: string | number };
+export type ClientToken = string | { token: string; expires_at: string };
+
 export interface ClientOptions {
   getToken(): Promise<ClientToken>;
   baseUrl?: string;
@@ -90,9 +89,7 @@ export function createTransport(options: ClientOptions): Transport {
           "invalid_client_token",
           "getToken must return a scoped nrl_bt_ browser token.",
         );
-      const expiry = typeof value === "string" ? undefined : (value.expiresAt ?? value.expires_at);
-      const expiresAt =
-        typeof expiry === "number" ? expiry : expiry === undefined ? undefined : Date.parse(expiry);
+      const expiresAt = typeof value === "string" ? undefined : Date.parse(value.expires_at);
       if (expiresAt !== undefined && (!Number.isFinite(expiresAt) || expiresAt <= Date.now()))
         throw new NoriluClientError(401, "token_expired", "getToken returned an expired token.");
       lifetime.signal.throwIfAborted();

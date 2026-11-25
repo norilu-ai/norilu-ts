@@ -12,6 +12,7 @@ import type {
   GenerativeReply,
   Decision,
   Artifact,
+  OperationReceipt,
 } from "./contract";
 
 const invalid = () =>
@@ -145,14 +146,13 @@ function isTurn(value: unknown): value is SavedTurn {
   );
 }
 function isSnapshot(value: unknown): value is ThreadSnapshot {
-  if (!isRecord(value) || !isSummary(value) || !("session" in value) || !isRecord(value.session))
-    return false;
-  const session = value.session;
+  if (!isRecord(value)) return false;
+  const { session, can_approve, artifacts, turns } = value;
+  if (!isSummary(value) || !isRecord(session)) return false;
   const recovery = session.recovery;
   return (
-    typeof value.can_approve === "boolean" &&
-    (value.artifacts === undefined ||
-      (Array.isArray(value.artifacts) && value.artifacts.every(isArtifact))) &&
+    typeof can_approve === "boolean" &&
+    (artifacts === undefined || (Array.isArray(artifacts) && artifacts.every(isArtifact))) &&
     typeof session.id === "string" &&
     typeof session.created_at === "number" &&
     ["idle", "in_progress", "requires_action", "failed", "cancelled"].includes(
@@ -162,8 +162,8 @@ function isSnapshot(value: unknown): value is ThreadSnapshot {
       (isRecord(recovery) &&
         typeof recovery.turn_id === "string" &&
         ["interrupted", "waiting", "blocked"].includes(String(recovery.status)))) &&
-    Array.isArray(value.turns) &&
-    value.turns.every(isTurn)
+    Array.isArray(turns) &&
+    turns.every(isTurn)
   );
 }
 export function readSnapshot(value: unknown, agentId?: string, threadId?: string): ThreadSnapshot {
@@ -306,4 +306,29 @@ export async function readStream(response: Response, onEvent: (event: ChatEvent)
     await reader.cancel().catch(() => {});
     reader.releaseLock();
   }
+}
+
+export function readOperationReceipt(
+  value: unknown,
+  operation: OperationReceipt,
+): OperationReceipt {
+  if (
+    !isOperationReceipt(value) ||
+    value.request_key !== operation.request_key ||
+    value.kind !== operation.kind ||
+    (operation.turn_id !== null && value.turn_id !== null && value.turn_id !== operation.turn_id)
+  )
+    throw invalid();
+  return value;
+}
+function isOperationReceipt(value: unknown): value is OperationReceipt {
+  return (
+    isRecord(value) &&
+    typeof value.request_key === "string" &&
+    (value.kind === "message" || value.kind === "approval") &&
+    (value.turn_id === null || typeof value.turn_id === "string") &&
+    ["unknown", "in_progress", "completed", "requires_action", "failed", "cancelled"].includes(
+      String(value.status),
+    )
+  );
 }

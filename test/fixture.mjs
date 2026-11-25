@@ -34,7 +34,7 @@ export const saved = (value = result(), extra = {}) => ({
   session_id: value.session_id,
   created_at: 1,
   status: value.status,
-  input: { type: "message", input: "Hello", stream: true },
+  input: { type: "message", input: "Hello" },
   result: value,
   error: null,
   activity: [],

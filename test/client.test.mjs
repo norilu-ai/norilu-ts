@@ -37,7 +37,12 @@ test("direct HTTP: create, canonical fragmented SSE, exact mixed approvals and s
       return json(res, snapshot(), 201);
     }
     if (req.path.endsWith("/messages")) {
-      assert.deepEqual(req.body, { input: "Hello", idempotency_key: "message_1", stream: true });
+      assert.deepEqual(req.body, {
+        input: "Hello",
+        idempotency_key: "message_1",
+        file_ids: [],
+        stream: true,
+      });
       return events(
         res,
         [
@@ -202,6 +207,13 @@ test("disconnect never retries writes; refresh recovers authoritative turns and 
   let posts = 0,
     reads = 0;
   const { baseUrl, requests } = await fixture(t, async (req, res) => {
+    if (req.path.includes("/operations/"))
+      return json(res, {
+        request_key: "stable_key",
+        kind: "message",
+        turn_id: "turn_1",
+        status: "completed",
+      });
     if (req.method === "GET") {
       reads++;
       return json(res, snapshot([saved()]));
@@ -276,7 +288,10 @@ test("token metadata proactively refreshes, concurrent reads share minting, secr
       getToken: async () => {
         minted++;
         await wait;
-        return { token: "nrl_bt_" + minted, expires_at: Date.now() + 10_000 };
+        return {
+          token: "nrl_bt_" + minted,
+          expires_at: new Date(Date.now() + 10_000).toISOString(),
+        };
       },
     }),
   );
@@ -503,7 +518,15 @@ test("expiry rejection retries at most once and live revocation never remints a 
 });
 
 test("malformed JSON frames and missing terminal frames are uncertain, and waiting turns cannot be resubmitted", async (t) => {
+  let recovery = "waiting";
   const { baseUrl } = await fixture(t, (req, res) => {
+    if (req.path.includes("/operations/"))
+      return json(res, {
+        request_key: "malformed_key",
+        kind: "message",
+        turn_id: "turn_1",
+        status: "failed",
+      });
     if (req.method === "GET")
       return json(
         res,
@@ -514,7 +537,10 @@ test("malformed JSON frames and missing terminal frames are uncertain, and waiti
               session_id: "sess_private",
               status: "failed",
               result: null,
-              error: { code: "execution_waiting", message: "Waiting" },
+              error: {
+                code: recovery === "waiting" ? "execution_waiting" : "turn_interrupted",
+                message: "Waiting",
+              },
             }),
           ],
           "failed",
@@ -523,7 +549,7 @@ test("malformed JSON frames and missing terminal frames are uncertain, and waiti
               id: "sess_private",
               created_at: 1,
               status: "failed",
-              recovery: { status: "waiting", turn_id: "turn_1" },
+              recovery: { status: recovery, turn_id: "turn_1" },
             },
           },
         ),
@@ -538,11 +564,17 @@ test("malformed JSON frames and missing terminal frames are uncertain, and waiti
   const client = createNoriluClient(options(baseUrl));
   t.after(() => client.dispose());
   const thread = client.thread({ agentId, threadId: "thr_11111111-1111-1111-1111-111111111111" });
-  await assert.rejects(thread.send("Invalid"), { code: "invalid_response" });
+  await assert.rejects(thread.send("Invalid", { idempotencyKey: "malformed_key" }), {
+    code: "invalid_response",
+  });
   assert.equal(thread.getSnapshot().status, "unconfirmed");
   await thread.refresh();
   assert.equal(thread.getSnapshot().status, "waiting");
   await assert.rejects(thread.send("Duplicate"), /refresh/);
+  recovery = "interrupted";
+  await thread.refresh();
+  assert.equal(thread.getSnapshot().status, "waiting");
+  await assert.rejects(thread.send("Duplicate interrupted work"), /refresh/);
 });
 
 test("thread creation retries retain their identity and terminal tool results cannot hide a failure", async (t) => {
@@ -589,7 +621,8 @@ test("revocation fences an already pending token refresh before any new request 
   const client = createNoriluClient(
     options(baseUrl, {
       getToken: async () => {
-        if (++minted === 1) return { token: "nrl_bt_old", expires_at: Date.now() + 10_000 };
+        if (++minted === 1)
+          return { token: "nrl_bt_old", expires_at: new Date(Date.now() + 10_000).toISOString() };
         refreshStarted.resolve();
         return refreshed.promise;
       },
@@ -604,7 +637,10 @@ test("revocation fences an already pending token refresh before any new request 
   await refreshStarted.promise;
   revokeOld.resolve();
   await old;
-  refreshed.resolve({ token: "nrl_bt_new", expires_at: Date.now() + 300_000 });
+  refreshed.resolve({
+    token: "nrl_bt_new",
+    expires_at: new Date(Date.now() + 300_000).toISOString(),
+  });
   await assert.rejects(refresh, { code: "token_revoked" });
   await assert.rejects(client.threads.list(), { code: "token_revoked" });
   assert.equal(requests.length, 1);
@@ -639,4 +675,126 @@ test("a response already buffered by an injected transport cannot restore a disp
   release.resolve();
   await assert.rejects(loading, { name: "AbortError" });
   assert.deepEqual(client.threads.getSnapshot().threads, []);
+});
+
+for (const kind of ["message", "approval"])
+  test(
+    kind + " lost before turn.started keeps its generated identity until a matching saved receipt",
+    async (t) => {
+      const finish = Promise.withResolvers(),
+        finished = Promise.withResolvers();
+      const pending = result({
+        id: "turn_pending",
+        status: "requires_action",
+        approvals: [{ call_id: "call_1", name: "pay", arguments: '{"amount":1}' }],
+      });
+      let key,
+        completed = false,
+        missingReceipt = false,
+        posts = 0,
+        effects = 0;
+      const initial = kind === "approval" ? [saved(pending)] : [];
+      const { baseUrl } = await fixture(t, (req, res) => {
+        if (req.path.includes("/operations/")) {
+          assert.ok(req.path.includes("/" + key + "?kind=" + kind));
+          if (missingReceipt) return error(res, "operation_not_found", 404);
+          return json(res, {
+            request_key: key,
+            kind,
+            turn_id: completed ? "turn_done" : null,
+            status: completed ? "completed" : "unknown",
+          });
+        }
+        if (req.method === "GET")
+          return json(
+            res,
+            snapshot(
+              completed
+                ? [
+                    ...initial,
+                    saved(result({ id: "turn_done" }), {
+                      input:
+                        kind === "approval"
+                          ? { type: "approval", decisions: [{ call_id: "call_1", approve: true }] }
+                          : { type: "message", input: "Pay once" },
+                    }),
+                  ]
+                : initial,
+              completed ? "idle" : kind === "approval" ? "requires_action" : "idle",
+            ),
+          );
+        posts++;
+        key = req.body.idempotency_key;
+        void finish.promise.then(() => {
+          effects++;
+          completed = true;
+          finished.resolve();
+        });
+        res.writeHead(200, { "Content-Type": "text/event-stream" });
+        res.end();
+      });
+      const client = createNoriluClient(options(baseUrl));
+      t.after(() => client.dispose());
+      const thread = client.thread({ agentId, threadId: summary.id });
+      if (kind === "approval") await thread.refresh();
+      await assert.rejects(kind === "message" ? thread.send("Pay once") : thread.approveAll(), {
+        code: "stream_interrupted",
+      });
+      assert.equal(thread.getSnapshot().pendingOperation.request_key, key);
+      assert.equal(thread.getSnapshot().pendingOperation.kind, kind);
+      await thread.refresh();
+      assert.equal(thread.getSnapshot().status, "unconfirmed");
+      await assert.rejects(
+        kind === "message" ? thread.send("Pay again") : thread.approveAll(),
+        /refresh/i,
+      );
+      missingReceipt = true;
+      await thread.refresh();
+      assert.equal(thread.getSnapshot().status, "unconfirmed");
+      assert.equal(thread.getSnapshot().pendingOperation.request_key, key);
+      assert.equal(posts, 1);
+      assert.equal(effects, 0);
+      missingReceipt = false;
+      finish.resolve();
+      await finished.promise;
+      await thread.refresh();
+      assert.equal(thread.getSnapshot().status, "idle");
+      assert.equal(thread.getSnapshot().pendingOperation, null);
+      assert.equal(posts, 1);
+      assert.equal(effects, 1);
+    },
+  );
+
+test("unknown external write remains blocked after a terminal failure and a saved failed receipt", async (t) => {
+  let posts = 0,
+    key;
+  const failure = {
+    code: "write_outcome_unknown",
+    message: "Check the external write before continuing",
+  };
+  const { baseUrl } = await fixture(t, (req, res) => {
+    if (req.path.includes("/operations/"))
+      return json(res, { request_key: key, kind: "message", turn_id: "turn_1", status: "failed" });
+    if (req.method === "GET")
+      return json(
+        res,
+        snapshot([saved(result(), { status: "failed", result: null, error: failure })], "failed"),
+      );
+    posts++;
+    key = req.body.idempotency_key;
+    return events(res, [begin, { type: "turn.failed", turn_id: "turn_1", error: failure }]);
+  });
+  const client = createNoriluClient(options(baseUrl));
+  t.after(() => client.dispose());
+  const thread = client.thread({ agentId, threadId: summary.id });
+  await thread.send("Pay once");
+  assert.equal(thread.getSnapshot().status, "unconfirmed");
+  assert.equal(thread.getSnapshot().pendingOperation.request_key, key);
+  await assert.rejects(thread.send("Pay again"), /refresh/);
+  await thread.refresh();
+  assert.equal(thread.getSnapshot().status, "unconfirmed");
+  assert.equal(thread.getSnapshot().pendingOperation.request_key, key);
+  assert.equal(thread.getSnapshot().messages.at(-1).error.code, "write_outcome_unknown");
+  await assert.rejects(thread.send("Pay again after refresh"), /refresh/);
+  assert.equal(posts, 1);
 });
