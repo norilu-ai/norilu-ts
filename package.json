@@ -1,29 +1,40 @@
 {
   "name": "@norilu/client",
-  "version": "0.1.0-preview.9e16a31faf85",
-  "private": true,
+  "version": "0.2.0-preview.0",
   "type": "module",
-  "description": "Headless browser client for an application's Norilu chat adapter",
+  "description": "DOM-free token-authenticated Norilu thread client",
   "files": [
     "dist"
   ],
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.js"
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
     },
     "./contract": {
-      "types": "./dist/contract.d.ts"
+      "types": "./dist/esm/contract.d.ts"
     }
   },
   "scripts": {
-    "build": "tsc",
-    "test": "node --test"
+    "format": "oxfmt .",
+    "format:check": "oxfmt --check .",
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "check": "npm run format:check && npm run typecheck && npm test"
   },
   "dependencies": {
     "eventsource-parser": "3.1.1"
   },
   "devDependencies": {
-    "typescript": "5.9.3"
+    "typescript": "5.9.3",
+    "oxfmt": "0.71.0",
+    "@types/node": "24.10.1"
   }
 }

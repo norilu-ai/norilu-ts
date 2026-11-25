@@ -1,0 +1,557 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { createRequire } from "node:module";
+import { readFile } from "node:fs/promises";
+import { createNoriluClient, NoriluClientError } from "../dist/esm/index.js";
+import {
+  agentId,
+  summary,
+  snapshot,
+  result,
+  saved,
+  activity,
+  ui,
+  artifact,
+  fixture,
+  json,
+  error,
+  events,
+} from "./fixture.mjs";
+const token = "nrl_bt_browser";
+const options = (baseUrl, extra = {}) => ({ baseUrl, getToken: async () => token, ...extra });
+const begin = { type: "turn.started", turn_id: "turn_1", session_id: "sess_private" };
+
+test("direct HTTP: create, canonical fragmented SSE, exact mixed approvals and stable history selectors", async (t) => {
+  const pending = result({
+    status: "requires_action",
+    output: "Review this",
+    approvals: [
+      { call_id: "call_1", name: "refund", arguments: '{"cents":500}' },
+      { call_id: "call_2", name: "email", arguments: '{"to":"customer"}' },
+    ],
+  });
+  const { baseUrl, requests } = await fixture(t, async (req, res) => {
+    assert.equal(req.headers.authorization, "Bearer " + token);
+    if (req.path === "/threads") {
+      assert.deepEqual(Object.keys(req.body), ["idempotency_key"]);
+      return json(res, snapshot(), 201);
+    }
+    if (req.path.endsWith("/messages")) {
+      assert.deepEqual(req.body, { input: "Hello", idempotency_key: "message_1", stream: true });
+      return events(
+        res,
+        [
+          begin,
+          { type: "tool.activity", activity: activity("started", 10) },
+          { type: "output_text.delta", delta: "Hé🦊" },
+          { type: "tool.activity", activity: activity("returned", 40) },
+          { type: "turn.requires_action", turn: pending },
+        ],
+        { fragmented: true },
+      );
+    }
+    assert.equal(req.path, "/threads/thr_1/decisions");
+    assert.equal(req.body.turn_id, "turn_1");
+    assert.deepEqual(req.body.decisions, [
+      { call_id: "call_1", approve: true },
+      { call_id: "call_2", approve: false },
+    ]);
+    assert.equal(req.body.stream, true);
+    return events(res, [
+      { ...begin, turn_id: "turn_2" },
+      {
+        type: "turn.completed",
+        turn: result({ id: "turn_2", output: "Refund approved; email denied" }),
+      },
+    ]);
+  });
+  const client = createNoriluClient(options(baseUrl));
+  t.after(() => client.dispose());
+  const thread = client.thread({ agentId });
+  const messages = thread.select((state) => state.messages);
+  const text = thread.select((state) => state.activeStream?.text ?? "");
+  let textChange = 0,
+    historyDuringDelta;
+  const unsub = text.subscribe(() => {
+    textChange++;
+    if (text.getSnapshot()) historyDuringDelta = messages.getSnapshot();
+  });
+  await thread.send(" Hello ", { idempotencyKey: "message_1" });
+  unsub();
+  assert.ok(textChange >= 2);
+  assert.equal(historyDuringDelta[0].text, "Hello");
+  assert.equal(thread.getSnapshot().status, "requires_action");
+  assert.equal(thread.getSnapshot().pendingApproval.calls[0].arguments, '{"cents":500}');
+  assert.deepEqual(
+    thread.getSnapshot().messages[1].toolCalls.map(({ callId, status }) => [callId, status]),
+    [
+      ["call_1", "requires_action"],
+      ["call_2", "requires_action"],
+    ],
+  );
+  assert.equal(thread.getSnapshot().messages[1].toolCalls[0].durationMs, 30);
+  await assert.rejects(
+    thread.approve([{ call_id: "call_1", approve: true }]),
+    /every exact pending call/,
+  );
+  await assert.rejects(
+    thread.approve([
+      { call_id: "call_1", approve: true },
+      { call_id: "call_1", approve: false },
+    ]),
+    /every exact pending call/,
+  );
+  await thread.approve([
+    { call_id: "call_1", approve: true },
+    { call_id: "call_2", approve: false },
+  ]);
+  assert.equal(thread.getSnapshot().pendingApproval, null);
+  assert.equal(thread.getSnapshot().status, "idle");
+  assert.equal(thread.getSnapshot().messages.at(-1).text, "Refund approved; email denied");
+  assert.equal(requests.length, 3);
+});
+
+for (const approved of [true, false])
+  test(
+    (approved ? "approveAll" : "denyAll") + " handles multiple calls and guards stale decisions",
+    async (t) => {
+      const pending = result({
+        status: "requires_action",
+        approvals: [
+          { call_id: "call_1", name: "write", arguments: "{}" },
+          { call_id: "call_2", name: "send", arguments: "{}" },
+        ],
+      });
+      let decisions = 0;
+      const { baseUrl } = await fixture(t, async (req, res) => {
+        if (req.method === "GET") return json(res, snapshot([saved(pending)], "requires_action"));
+        decisions++;
+        assert.deepEqual(
+          req.body.decisions,
+          pending.approvals.map(({ call_id }) => ({ call_id, approve: approved })),
+        );
+        return events(res, [
+          { ...begin, turn_id: "turn_2" },
+          { type: "turn.completed", turn: result({ id: "turn_2" }) },
+        ]);
+      });
+      const client = createNoriluClient(options(baseUrl));
+      t.after(() => client.dispose());
+      const thread = client.thread({ agentId, threadId: "thr_1" });
+      await thread.refresh();
+      await (approved ? thread.approveAll() : thread.denyAll());
+      await assert.rejects(thread.approveAll(), /No pending approval/);
+      assert.equal(decisions, 1);
+    },
+  );
+
+test("JSON fragments and UI previews stay separate from final typed output and history", async (t) => {
+  const { baseUrl } = await fixture(t, async (req, res) => {
+    if (req.method === "GET")
+      return json(res, snapshot([saved(result({ id: "old", output: "History" }))]));
+    return events(
+      res,
+      [
+        begin,
+        { type: "output_json.delta", delta: '{"data":', response_index: 0 },
+        { type: "output_json.delta", delta: '{"other":1}', response_index: 1 },
+        { type: "output_json.delta", delta: "42}", response_index: 0 },
+        { type: "output_ui.preview", value: ui, response_index: 2 },
+        { type: "turn.completed", turn: result({ output: ui, artifacts: [artifact] }) },
+      ],
+      { fragmented: true },
+    );
+  });
+  const client = createNoriluClient(options(baseUrl));
+  t.after(() => client.dispose());
+  const thread = client.thread({ agentId, threadId: "thr_1" });
+  await thread.refresh();
+  const selection = thread.store.select(
+    (s) => s.messages.slice(0, 2),
+    (a, b) => a.length === b.length && a.every((item, i) => item === b[i]),
+  );
+  const history = selection.getSnapshot();
+  let changes = 0;
+  const unsub = selection.subscribe(() => changes++);
+  const jsonSeen = [],
+    previewSeen = [];
+  const streamUnsub = thread
+    .select((s) => s.activeStream)
+    .subscribe(() => {
+      const stream = thread.getSnapshot().activeStream;
+      if (stream?.json[0]) jsonSeen.push(stream.json[0]);
+      if (stream?.uiPreview) previewSeen.push(stream.uiPreview);
+    });
+  await thread.send("Structured output");
+  unsub();
+  streamUnsub();
+  assert.equal(selection.getSnapshot(), history);
+  assert.equal(changes, 0);
+  assert.ok(jsonSeen.includes('{"data":42}'));
+  assert.deepEqual(previewSeen.at(-1), ui);
+  assert.deepEqual(thread.getSnapshot().messages.at(-1).output, ui);
+  assert.deepEqual(thread.getSnapshot().messages.at(-1).ui, ui);
+  assert.deepEqual(thread.getSnapshot().messages.at(-1).artifacts, [artifact]);
+  assert.equal(thread.getSnapshot().activeStream, null);
+});
+
+test("disconnect never retries writes; refresh recovers authoritative turns and permits a new send", async (t) => {
+  let posts = 0,
+    reads = 0;
+  const { baseUrl, requests } = await fixture(t, async (req, res) => {
+    if (req.method === "GET") {
+      reads++;
+      return json(res, snapshot([saved()]));
+    }
+    posts++;
+    if (posts === 1) {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.end(
+        'data: {"type":"turn.started","turn_id":"turn_1","session_id":"sess_private"}\n\ndata: {"type":"output_text.delta","delta":"Partial"}\n\n',
+      );
+      return;
+    }
+    return events(res, [
+      { ...begin, turn_id: "turn_2" },
+      { type: "turn.completed", turn: result({ id: "turn_2" }) },
+    ]);
+  });
+  const client = createNoriluClient(options(baseUrl));
+  t.after(() => client.dispose());
+  const thread = client.thread({ agentId, threadId: "thr_1" });
+  await assert.rejects(thread.send("Hello", { idempotencyKey: "stable_key" }), {
+    code: "stream_interrupted",
+  });
+  assert.equal(thread.getSnapshot().status, "unconfirmed");
+  assert.equal(thread.getSnapshot().activeStream.text, "Partial");
+  await assert.rejects(thread.send("Again"), /refresh/);
+  assert.equal(posts, 1);
+  await thread.refresh();
+  assert.equal(reads, 1);
+  assert.equal(thread.getSnapshot().messages.length, 2);
+  assert.equal(thread.getSnapshot().messages[1].text, "Saved reply");
+  await thread.send("Next", { idempotencyKey: "next_key" });
+  assert.equal(posts, 2);
+  assert.deepEqual(
+    requests.filter(({ method }) => method === "POST").map(({ body }) => body.idempotency_key),
+    ["stable_key", "next_key"],
+  );
+});
+
+test("expiry refresh is once and preserves write payload; revocation never calls getToken again", async (t) => {
+  let minted = 0;
+  const { baseUrl, requests } = await fixture(t, async (req, res) => {
+    if (req.path.endsWith("/messages")) {
+      if (req.headers.authorization === "Bearer nrl_bt_1") return error(res, "token_expired");
+      return events(res, [begin, { type: "turn.completed", turn: result() }]);
+    }
+    return error(res, "token_revoked");
+  });
+  const client = createNoriluClient(
+    options(baseUrl, { getToken: async () => "nrl_bt_" + ++minted }),
+  );
+  t.after(() => client.dispose());
+  const thread = client.thread({ agentId, threadId: "thr_1" });
+  await thread.send("Hello", { idempotencyKey: "expiry_key" });
+  assert.equal(minted, 2);
+  assert.deepEqual(requests[0].body, requests[1].body);
+  await assert.rejects(thread.refresh(), { code: "token_revoked" });
+  await assert.rejects(thread.refresh(), { code: "token_revoked" });
+  assert.equal(minted, 2);
+  assert.equal(requests.length, 3);
+});
+
+test("token metadata proactively refreshes, concurrent reads share minting, secret credentials fail before transport", async (t) => {
+  let minted = 0,
+    release;
+  const wait = new Promise((resolve) => {
+    release = resolve;
+  });
+  const { baseUrl, requests } = await fixture(t, (_req, res) => json(res, snapshot()));
+  const client = createNoriluClient(
+    options(baseUrl, {
+      getToken: async () => {
+        minted++;
+        await wait;
+        return { token: "nrl_bt_" + minted, expires_at: Date.now() + 10_000 };
+      },
+    }),
+  );
+  t.after(() => client.dispose());
+  const a = client.threads.get("thr_1"),
+    b = client.threads.get("thr_1");
+  release();
+  await Promise.all([a, b]);
+  assert.equal(minted, 1);
+  await client.threads.get("thr_1");
+  assert.equal(minted, 2);
+  for (const credential of ["nrl_sk_secret", "nrl_agent_old", "nrl_mgmt_secret"]) {
+    const bad = createNoriluClient(options(baseUrl, { getToken: async () => credential }));
+    await assert.rejects(bad.threads.get("thr_1"), { code: "invalid_client_token" });
+    bad.dispose();
+  }
+  assert.equal(requests.length, 3);
+});
+
+test("permission redaction guards approvals and keeps safe pending identities", async (t) => {
+  const pending = result({
+    status: "requires_action",
+    approvals: [{ call_id: "call_1", name: "refund", arguments: null }],
+  });
+  const { baseUrl, requests } = await fixture(t, (_req, res) =>
+    json(res, snapshot([saved(pending)], "requires_action", { can_approve: false })),
+  );
+  const client = createNoriluClient(options(baseUrl));
+  t.after(() => client.dispose());
+  const thread = client.thread({ agentId, threadId: "thr_1" });
+  await thread.refresh();
+  assert.equal(thread.getSnapshot().pendingApproval.calls[0].arguments, null);
+  await assert.rejects(thread.approveAll(), { code: "approval_permission_required" });
+  assert.equal(requests.length, 1);
+});
+
+test("HTTP errors preserve machine codes and Retry-After, and uncertain gateway failures block new writes", async (t) => {
+  let code = "rate_limit";
+  const { baseUrl } = await fixture(t, (_req, res) =>
+    error(res, code, code === "rate_limit" ? 429 : 503, { "Retry-After": "3" }),
+  );
+  const client = createNoriluClient(options(baseUrl));
+  t.after(() => client.dispose());
+  const thread = client.thread({ agentId, threadId: "thr_1" });
+  await assert.rejects(
+    thread.send("Hello"),
+    (error) =>
+      error instanceof NoriluClientError &&
+      error.code === "rate_limit" &&
+      error.retryAfterSeconds === 3,
+  );
+  assert.equal(thread.getSnapshot().status, "error");
+  code = "gateway_unavailable";
+  await assert.rejects(thread.send("Retry"), { code: "gateway_unavailable" });
+  assert.equal(thread.getSnapshot().status, "unconfirmed");
+});
+
+test("thread resources, binary file ownership references, authorized artifacts and feedback", async (t) => {
+  const { baseUrl, requests } = await fixture(t, (req, res) => {
+    if (req.path === "/threads")
+      return req.method === "GET"
+        ? json(res, { data: [summary], next_cursor: null })
+        : json(res, snapshot(), 201);
+    if (req.path.endsWith("/files")) {
+      assert.equal(req.headers["content-type"], "application/octet-stream");
+      assert.equal(req.headers["x-norilu-file-name"], "invoice.txt");
+      assert.equal(req.bytes.toString(), "Invoice");
+      return json(res, artifact, 201);
+    }
+    if (req.path.endsWith("/messages")) {
+      assert.deepEqual(req.body.file_ids, [artifact.id]);
+      return events(res, [begin, { type: "turn.completed", turn: result() }]);
+    }
+    if (req.path.includes("/artifacts/")) {
+      res.writeHead(200, { "Content-Type": "text/plain" });
+      return res.end("Invoice");
+    }
+    if (req.path.endsWith("/issues")) {
+      assert.deepEqual(req.body, {
+        turn_id: "turn_1",
+        reason: "Wrong invoice",
+        expected_behavior: "Confirm its ID",
+      });
+      return json(res, { id: "issue_1" }, 201);
+    }
+    if (req.method === "DELETE") {
+      res.writeHead(204);
+      return res.end();
+    }
+    return json(res, snapshot([saved()], "idle", { artifacts: [artifact] }));
+  });
+  const client = createNoriluClient(options(baseUrl));
+  t.after(() => client.dispose());
+  await client.threads.list();
+  assert.equal(client.threads.getSnapshot().threads.length, 1);
+  const thread = client.thread({ agentId });
+  const uploaded = await thread.uploadFile(new Blob(["Invoice"]), "invoice.txt");
+  assert.equal(uploaded.id, artifact.id);
+  await thread.send("Read invoice", { fileIds: [uploaded.id] });
+  await thread.refresh();
+  assert.deepEqual(thread.getSnapshot().messages[1].artifacts, [artifact]);
+  assert.equal(await (await thread.downloadArtifact(artifact.id)).text(), "Invoice");
+  await thread.reportIssue("turn_1", {
+    reason: "Wrong invoice",
+    expectedBehavior: "Confirm its ID",
+  });
+  await client.threads.get("thr_1");
+  await client.threads.delete("thr_1");
+  assert.equal(client.threads.getSnapshot().threads.length, 0);
+  assert.ok(requests.every(({ headers }) => headers.authorization === "Bearer " + token));
+});
+
+test("cancel is independent of active stream; disposal clears state and aborts an in-flight read", async (t) => {
+  let streaming, streamResponse;
+  const started = new Promise((resolve) => {
+    streaming = resolve;
+  });
+  const { baseUrl } = await fixture(t, async (req, res) => {
+    if (req.path.endsWith("/messages")) {
+      streamResponse = res;
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      res.write("data: " + JSON.stringify(begin) + "\n\n");
+      streaming();
+      return;
+    }
+    if (req.path.endsWith("/cancel")) {
+      json(res, { cancelling: true });
+      streamResponse.end(
+        "data: " +
+          JSON.stringify({
+            type: "turn.cancelled",
+            turn_id: "turn_1",
+            error: { code: "cancelled", message: "Cancelled" },
+          }) +
+          "\n\n",
+      );
+      return;
+    }
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.flushHeaders();
+  });
+  const client = createNoriluClient(options(baseUrl));
+  const thread = client.thread({ agentId, threadId: "thr_1" });
+  const sending = thread.send("Run");
+  await started;
+  await thread.cancel();
+  await sending;
+  assert.equal(thread.getSnapshot().messages.at(-1).status, "cancelled");
+  const refreshing = thread.refresh();
+  client.dispose();
+  await assert.rejects(refreshing, { name: "AbortError" });
+  assert.equal(thread.getSnapshot().threadId, null);
+  assert.deepEqual(thread.getSnapshot().messages, []);
+  await assert.rejects(thread.send("Again"), { name: "AbortError" });
+});
+
+test("publishable CommonJS and ESM artifacts contain no browser-only globals", async () => {
+  const require = createRequire(import.meta.url);
+  assert.equal(typeof require("../dist/cjs/index.js").createNoriluClient, "function");
+  for (const file of ["index", "theme", "transport", "stream", "store"]) {
+    const source = await readFile(new URL("../dist/esm/" + file + ".js", import.meta.url), "utf8");
+    assert.doesNotMatch(source, /\b(?:window|document|localStorage|sessionStorage)\b/);
+  }
+});
+
+test("stale approvals require an authoritative refresh before another decision", async (t) => {
+  let posts = 0;
+  const pending = result({
+    status: "requires_action",
+    approvals: [{ call_id: "call_1", name: "refund", arguments: "{}" }],
+  });
+  const { baseUrl } = await fixture(t, (req, res) => {
+    if (req.method === "GET") return json(res, snapshot([saved(pending)], "requires_action"));
+    posts++;
+    return error(res, "approval_stale", 409);
+  });
+  const client = createNoriluClient(options(baseUrl));
+  t.after(() => client.dispose());
+  const thread = client.thread({ agentId, threadId: "thr_1" });
+  await thread.refresh();
+  await assert.rejects(thread.approveAll(), { code: "approval_stale" });
+  assert.equal(thread.getSnapshot().status, "unconfirmed");
+  await assert.rejects(thread.approveAll(), /Refresh/);
+  assert.equal(posts, 1);
+});
+
+test("expiry rejection retries at most once and live revocation never remints a token", async (t) => {
+  let minted = 0,
+    expired = true;
+  const { baseUrl, requests } = await fixture(t, (_req, res) => {
+    if (expired) return error(res, "token_expired");
+    res.writeHead(200, { "Content-Type": "text/event-stream" });
+    res.end(
+      'event: error\ndata: {"error":{"code":"token_revoked","message":"Access revoked"}}\n\n',
+    );
+  });
+  const client = createNoriluClient(
+    options(baseUrl, { getToken: async () => "nrl_bt_" + ++minted }),
+  );
+  t.after(() => client.dispose());
+  const thread = client.thread({ agentId, threadId: "thr_1" });
+  await assert.rejects(thread.send("First"), { code: "token_expired" });
+  assert.equal(requests.length, 2);
+  assert.equal(minted, 2);
+  expired = false;
+  await assert.rejects(thread.send("Second"), { code: "token_revoked" });
+  assert.equal(thread.getSnapshot().status, "error");
+  await assert.rejects(thread.send("Third"), { code: "token_revoked" });
+  assert.equal(minted, 2);
+  assert.equal(requests.length, 3);
+});
+
+test("malformed JSON frames and missing terminal frames are uncertain, and waiting turns cannot be resubmitted", async (t) => {
+  const { baseUrl } = await fixture(t, (req, res) => {
+    if (req.method === "GET")
+      return json(
+        res,
+        snapshot(
+          [
+            saved(result(), {
+              id: "turn_1",
+              session_id: "sess_private",
+              status: "failed",
+              result: null,
+              error: { code: "execution_waiting", message: "Waiting" },
+            }),
+          ],
+          "failed",
+          {
+            session: {
+              id: "sess_private",
+              created_at: 1,
+              status: "failed",
+              recovery: { status: "waiting", turn_id: "turn_1" },
+            },
+          },
+        ),
+      );
+    {
+      res.writeHead(200, { "Content-Type": "text/event-stream" });
+      return res.end(
+        'data: {"type":"output_ui.preview","value":{"format":"norilu.ui.v2","ui":"bad"},"response_index":0}\n\n',
+      );
+    }
+  });
+  const client = createNoriluClient(options(baseUrl));
+  t.after(() => client.dispose());
+  const thread = client.thread({ agentId, threadId: "thr_1" });
+  await assert.rejects(thread.send("Invalid"), { code: "invalid_response" });
+  assert.equal(thread.getSnapshot().status, "unconfirmed");
+  await thread.refresh();
+  assert.equal(thread.getSnapshot().status, "waiting");
+  await assert.rejects(thread.send("Duplicate"), /refresh/);
+});
+
+test("thread creation retries retain their identity and terminal tool results cannot hide a failure", async (t) => {
+  const creationKeys = [];
+  const { baseUrl } = await fixture(t, (req, res) => {
+    if (req.path === "/threads") {
+      creationKeys.push(req.body.idempotency_key);
+      if (creationKeys.length === 1) return res.destroy();
+      return json(res, snapshot(), 201);
+    }
+    return events(res, [
+      begin,
+      ...["started", "failed", "result"].map((phase, index) => ({
+        type: "tool.activity",
+        activity: activity(phase, 10 + index),
+      })),
+      { type: "turn.completed", turn: result() },
+    ]);
+  });
+  const client = createNoriluClient(options(baseUrl));
+  t.after(() => client.dispose());
+  const thread = client.thread({ agentId });
+  await assert.rejects(thread.send("Hello"));
+  await thread.send("Hello");
+  assert.equal(creationKeys.length, 2);
+  assert.equal(creationKeys[0], creationKeys[1]);
+  assert.equal(thread.getSnapshot().messages.at(-1).toolCalls[0].status, "failed");
+});

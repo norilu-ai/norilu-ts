@@ -1,260 +1,102 @@
-export interface paths {
-    "/api/norilu/conversations/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        get: operations["readConversation"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/norilu/conversations/{id}/messages": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        post: operations["streamReply"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
+/** Browser visitor projection of product/packages/contracts/{chat,sessions,embed}. */
+export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+export type FinalOutput = string | { [key: string]: Json } | null;
+export interface PendingToolCall {
+  call_id: string;
+  name: string;
+  arguments: string | null;
 }
-export type webhooks = Record<string, never>;
-export interface components {
-    schemas: {
-        Conversation: {
-            id: string;
-            /** @enum {string} */
-            status: "idle" | "in_progress" | "waiting" | "requires_action" | "failed" | "cancelled";
-            turns: components["schemas"]["Turn"][];
-        };
-        Turn: {
-            id: string;
-            /** @enum {string} */
-            status: "in_progress" | "waiting" | "completed" | "requires_action" | "failed" | "cancelled";
-            output: string | null;
-        };
-        Message: {
-            input: string;
-        };
-        ChatError: {
-            error: {
-                code: string;
-            };
-        };
-        ChatEvent: {
-            /** @constant */
-            type: "progress";
-        } | {
-            /** @constant */
-            type: "text";
-            delta: string;
-        } | {
-            /** @constant */
-            type: "result";
-            turn: components["schemas"]["Turn"];
-        } | {
-            /** @constant */
-            type: "unconfirmed";
-        };
-    };
-    responses: never;
-    parameters: never;
-    requestBodies: never;
-    headers: never;
-    pathItems: never;
+export interface ToolActivity {
+  id: string;
+  session_id: string;
+  turn_id: string;
+  tool_call_id: string;
+  tool_name: string;
+  kind?: "specialist";
+  response_index?: number;
+  created_at: number;
+  phase: "started" | "returned" | "result" | "failed" | "interrupted";
+  detail: string;
+  truncated: boolean;
 }
-export type $defs = Record<string, never>;
-export interface operations {
-    readConversation: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The authorized snapshot. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Conversation"];
-                };
-            };
-            /** @description The application could not serve this request. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatError"];
-                };
-            };
-            /** @description The application could not serve this request. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatError"];
-                };
-            };
-            /** @description The application could not serve this request. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatError"];
-                };
-            };
-            /** @description The application could not serve this request. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatError"];
-                };
-            };
-            /** @description The application could not serve this request. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatError"];
-                };
-            };
-            /** @description The application could not serve this request. */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatError"];
-                };
-            };
-            /** @description The application could not serve this request. */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatError"];
-                };
-            };
-        };
-    };
-    streamReply: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["Message"];
-            };
-        };
-        responses: {
-            /** @description A projected reply stream. Read the saved snapshot after interruption. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "text/event-stream": unknown;
-                };
-            };
-            /** @description The application could not serve this request. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatError"];
-                };
-            };
-            /** @description The application could not serve this request. */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatError"];
-                };
-            };
-            /** @description The application could not serve this request. */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatError"];
-                };
-            };
-            /** @description The application could not serve this request. */
-            404: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatError"];
-                };
-            };
-            /** @description The application could not serve this request. */
-            409: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatError"];
-                };
-            };
-            /** @description The application could not serve this request. */
-            429: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatError"];
-                };
-            };
-            /** @description The application could not serve this request. */
-            503: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["ChatError"];
-                };
-            };
-        };
-    };
+export interface GenerativeReply {
+  format: "norilu.ui.v2";
+  design_system_id: string;
+  design_system_version: number;
+  summary: string;
+  ui: string;
 }
+export interface TurnResult {
+  id: string;
+  session_id: string;
+  status: "completed" | "requires_action";
+  output: FinalOutput;
+  items: Json[];
+  approvals: PendingToolCall[];
+  usage: Record<string, Json>;
+  artifacts?: Artifact[];
+}
+export interface SavedTurn {
+  id: string;
+  session_id: string;
+  created_at: number;
+  status: "in_progress" | "completed" | "requires_action" | "failed" | "cancelled";
+  input:
+    | { type: "message"; input: string; idempotency_key?: string; file_ids?: string[] }
+    | { type: "approval"; decisions: Decision[] };
+  result: TurnResult | null;
+  error: { code: string; message: string } | null;
+  activity: ToolActivity[];
+}
+export interface ThreadSummary {
+  id: string;
+  agent_id: string;
+  space: string;
+  user: string;
+  version: number;
+  created_at: string;
+}
+export interface ThreadSnapshot extends ThreadSummary {
+  session: {
+    id: string;
+    created_at: number;
+    status: "idle" | "in_progress" | "requires_action" | "failed" | "cancelled";
+    recovery?: { status: "interrupted" | "waiting" | "blocked"; turn_id: string };
+  };
+  turns: SavedTurn[];
+  can_approve: boolean;
+  artifacts?: Artifact[];
+}
+export interface ThreadPage {
+  data: ThreadSummary[];
+  next_cursor: string | null;
+}
+export interface Artifact {
+  id: string;
+  revision: number;
+  title: string;
+  session_id: string;
+  turn_id: string;
+  created_at: number;
+  entrypoint: string;
+  preview: string | null;
+  files: { path: string; bytes: number; media_type: string; sha256: string }[];
+  purpose?: "attachment";
+}
+export type UploadedFile = Artifact;
+export interface Decision {
+  call_id: string;
+  approve: boolean;
+}
+export type ChatEvent =
+  | { type: "turn.started"; turn_id: string; session_id: string }
+  | { type: "tool.activity"; activity: ToolActivity }
+  | { type: "output_text.delta"; delta: string }
+  | { type: "output_json.delta"; delta: string; response_index: number }
+  | { type: "output_ui.preview"; value: GenerativeReply; response_index: number }
+  | { type: "turn.completed" | "turn.requires_action"; turn: TurnResult }
+  | {
+      type: "turn.failed" | "turn.cancelled";
+      turn_id: string;
+      error: { code: string; message: string };
+    };
