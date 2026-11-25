@@ -3,14 +3,13 @@
     "target": "ES2022",
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "lib": ["ES2022", "DOM"],
+    "lib": ["ES2022"],
     "strict": true,
     "declaration": true,
+    "skipLibCheck": true,
     "rootDir": "src",
-    "outDir": "dist",
-    "paths": {
-      "@norilu/client/contract": ["./src/contract.ts"]
-    }
+    "outDir": "dist/esm",
+    "types": ["node"]
   },
   "include": ["src"]
 }

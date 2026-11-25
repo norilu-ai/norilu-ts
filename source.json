@@ -1,9 +1,0 @@
-{
-  "commit": "9e16a31faf854b565c0d342bacb096352e7d6905",
-  "clean": true,
-  "generators": {
-    "go": "github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@v2.8.1",
-    "typescript": "openapi-typescript@7.13.0"
-  },
-  "contractSha256": "4f2e4c4514345714a934050512ae5987c0c27d753ed2b761da34613037888a3d"
-}
