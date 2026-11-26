@@ -28,6 +28,26 @@ export function parseThreadId(threadId: string): string {
   return threadId;
 }
 
+export function parseCustomerSpaceId(spaceId: string): string {
+  if (!/^cs_[a-f0-9-]{36}$/.test(spaceId))
+    throw new NoriluError(
+      0,
+      "invalid_customer_space_id",
+      "Invalid Norilu customer space ID: " + spaceId,
+    );
+  return spaceId;
+}
+
+export function parseConnectLinkId(linkId: string): string {
+  if (!/^cl_[a-f0-9-]{36}$/.test(linkId))
+    throw new NoriluError(
+      0,
+      "invalid_connect_link_id",
+      "Invalid Norilu connect link ID: " + linkId,
+    );
+  return linkId;
+}
+
 async function httpError(response: Response): Promise<NoriluError> {
   const value: unknown = await response.json().catch(() => null);
   const error = isRecord(value) && isRecord(value.error) ? value.error : {};

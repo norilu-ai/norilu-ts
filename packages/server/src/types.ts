@@ -99,14 +99,25 @@ export interface ThreadList {
 }
 
 export type NoriluStreamEvent =
-  | { type: "turn.started"; turn_id: string }
-  | { type: "output_text.delta"; delta: string; response_index?: number }
-  | { type: "output_json.delta"; delta: string; response_index?: number }
+  | { type: "turn.started"; turn_id: string; session_id: string }
+  | { type: "output_text.delta"; delta: string }
+  | { type: "output_json.delta"; delta: string; response_index: number }
+  | { type: "output_ui.preview"; value: Json; response_index: number }
   | { type: "tool.activity"; activity: ToolActivity }
-  | { type: "turn.requires_action"; result: Omit<RunResult, "thread_id"> }
-  | { type: "turn.completed"; result: Omit<RunResult, "thread_id"> }
-  | { type: "turn.failed"; error: { code: string; message: string } }
-  | { type: "turn.cancelled" }
+  | { type: "turn.requires_action"; turn: Omit<RunResult, "thread_id"> }
+  | { type: "turn.completed"; turn: Omit<RunResult, "thread_id"> }
+  | {
+      type: "turn.failed";
+      turn_id: string;
+      usage?: TurnUsage;
+      error: { code: string; message: string };
+    }
+  | {
+      type: "turn.cancelled";
+      turn_id: string;
+      usage?: TurnUsage;
+      error: { code: string; message: string };
+    }
   | { type: string; [key: string]: unknown };
 
 export interface NoriluRunStream extends AsyncIterable<NoriluStreamEvent> {
@@ -151,7 +162,6 @@ export interface ResumeRunOptions extends ThreadScope {
   approved?: boolean;
   /** Optional single call ID paired with `approved`. */
   callId?: string;
-  idempotencyKey?: string;
   signal?: AbortSignal;
 }
 
@@ -198,3 +208,42 @@ export interface ScopedToken {
 export type RevokeTokenOptions =
   | { tokenId: string; signal?: AbortSignal }
   | { space: string; user: string; signal?: AbortSignal };
+
+export type ConnectLinkProvider = "google-analytics" | "google-search-console" | "gmail" | "github";
+
+export type ConnectLinkLevel =
+  | "read"
+  | "draft"
+  | "send"
+  | "read-draft"
+  | "read-send"
+  | "draft-send"
+  | "read-draft-send"
+  | "pull-request"
+  | "collaborate";
+
+export interface CreateConnectLinkOptions {
+  provider: ConnectLinkProvider;
+  /** Access level for the provider (defaults to `"read"`). */
+  level?: ConnectLinkLevel;
+  /** Approved HTTPS return URL configured for customer connect links. */
+  returnUrl: string;
+  signal?: AbortSignal;
+}
+
+export interface ConnectLink {
+  /** Connect link ID (`cl_...`). */
+  id: string;
+  /** Single-use hosted consent URL (`/connect/...`). */
+  url: string;
+  /** ISO-8601 expiration timestamp. */
+  expiresAt: string;
+}
+
+export interface RevokeConnectLinkOptions {
+  signal?: AbortSignal;
+}
+
+export interface RevokeConnectLinkResult {
+  revoked: boolean;
+}
