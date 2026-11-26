@@ -1,0 +1,332 @@
+import assert from "node:assert/strict";
+import { createRequire } from "node:module";
+import { test } from "node:test";
+import { Norilu, NoriluError, createNoriluServer } from "../dist/esm/index.js";
+
+const require = createRequire(import.meta.url);
+
+const THREAD_ID = "thr_11111111-1111-4111-8111-111111111111";
+const API_KEY = "nrl_sk_test_secret_key_123456";
+
+function sseResponse(events, headers = {}) {
+  const body = events
+    .map((event) => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
+    .join("");
+  return new Response(body, {
+    status: 200,
+    headers: { "content-type": "text/event-stream", ...headers },
+  });
+}
+
+test("rejects missing keys, browser tokens, invalid baseUrl, and invalid thread IDs", async () => {
+  assert.throws(
+    () => new Norilu({ apiKey: "nrl_bt_browser_token" }),
+    (error) => error instanceof NoriluError && error.code === "invalid_api_key",
+  );
+  assert.throws(
+    () => new Norilu({ apiKey: API_KEY, baseUrl: "https://user:pass@app.norilu.com" }),
+    (error) => error instanceof NoriluError && error.code === "invalid_base_url",
+  );
+
+  const norilu = createNoriluServer({ apiKey: API_KEY, fetch: async () => new Response() });
+  await assert.rejects(
+    () => norilu.threads.get("../etc/passwd", { space: "org_1" }),
+    (error) => error instanceof NoriluError && error.code === "invalid_thread_id",
+  );
+});
+
+test("runs.start sends exact workspace payload with auto-generated idempotency_key", async () => {
+  const calls = [];
+  const norilu = new Norilu({
+    apiKey: API_KEY,
+    baseUrl: "https://api.example.test",
+    fetch: async (url, init) => {
+      calls.push({ url, init, body: JSON.parse(String(init.body)) });
+      return Response.json({
+        thread_id: THREAD_ID,
+        id: "turn_1",
+        session_id: "sess_1",
+        status: "completed",
+        output: "Refund drafted.",
+        approvals: [],
+        items: [],
+        usage: { requests: 1, input_tokens: 12, output_tokens: 8, total_tokens: 20 },
+      });
+    },
+  });
+
+  const run = await norilu.runs.start("def_billing", {
+    space: "org_acme",
+    user: "usr_42",
+    input: "Refund invoice #1042",
+    autoCreateSpace: true,
+  });
+
+  assert.equal(run.thread_id, THREAD_ID);
+  assert.equal(run.status, "completed");
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, "https://api.example.test/api/v1/runs");
+  assert.equal(calls[0].init.headers.get("authorization"), "Bearer " + API_KEY);
+  assert.equal(calls[0].body.agent_id, "def_billing");
+  assert.equal(calls[0].body.space, "org_acme");
+  assert.equal(calls[0].body.user, "usr_42");
+  assert.equal(calls[0].body.stream, false);
+  assert.equal(calls[0].body.auto_create_space, true);
+  assert.match(calls[0].body.idempotency_key, /^[0-9a-f-]{36}$/);
+});
+
+test("runs.stream parses SSE events and exposes x-norilu-thread-id header", async () => {
+  const norilu = new Norilu({
+    apiKey: API_KEY,
+    baseUrl: "https://api.example.test",
+    fetch: async () =>
+      sseResponse(
+        [
+          { type: "turn.started", turn_id: "turn_stream" },
+          { type: "output_text.delta", delta: "Hello " },
+          { type: "output_text.delta", delta: "Lyno" },
+          {
+            type: "turn.completed",
+            result: {
+              id: "turn_stream",
+              session_id: "sess_1",
+              status: "completed",
+              output: "Hello Lyno",
+              approvals: [],
+              items: [],
+              usage: { requests: 1, input_tokens: 5, output_tokens: 4, total_tokens: 9 },
+            },
+          },
+        ],
+        { "x-norilu-thread-id": THREAD_ID },
+      ),
+  });
+
+  const stream = await norilu.runs.stream("def_billing", {
+    space: "org_acme",
+    user: "usr_42",
+    input: "Say hello",
+  });
+  assert.equal(stream.threadId, THREAD_ID);
+
+  const received = [];
+  for await (const event of stream) received.push(event);
+  assert.deepEqual(
+    received.map((event) => event.type),
+    ["turn.started", "output_text.delta", "output_text.delta", "turn.completed"],
+  );
+  assert.equal(
+    received
+      .filter((event) => event.type === "output_text.delta")
+      .map((event) => event.delta)
+      .join(""),
+    "Hello Lyno",
+  );
+});
+
+test("runs.resume resolves a single pending approval automatically and fails closed when ambiguous", async () => {
+  let pendingCalls = [{ call_id: "call_refund_1", name: "stripe.refund", arguments: "{}" }];
+  const posted = [];
+  const norilu = new Norilu({
+    apiKey: API_KEY,
+    baseUrl: "https://api.example.test",
+    fetch: async (url, init) => {
+      if (init.method === "GET") {
+        return Response.json({
+          id: THREAD_ID,
+          space: "org_acme",
+          user: "usr_42",
+          agent_id: "def_billing",
+          version: 1,
+          created_at: "2026-11-26T00:00:00.000Z",
+          session: { id: "sess_1", object: "agent.session", created_at: 1, status: "idle" },
+          turns: [
+            {
+              id: "turn_pending",
+              session_id: "sess_1",
+              created_at: 1,
+              status: "requires_action",
+              input: { type: "message", input: "Refund" },
+              error: null,
+              activity: [],
+              result: {
+                id: "turn_pending",
+                session_id: "sess_1",
+                status: "requires_action",
+                output: null,
+                approvals: pendingCalls,
+                items: [],
+                usage: { requests: 1, input_tokens: 10, output_tokens: 5, total_tokens: 15 },
+              },
+            },
+          ],
+        });
+      }
+      const body = JSON.parse(String(init.body));
+      posted.push({ url, body });
+      return Response.json({
+        thread_id: THREAD_ID,
+        id: "turn_pending",
+        session_id: "sess_1",
+        status: "completed",
+        output: "Approved and refunded.",
+        approvals: [],
+        items: [],
+        usage: { requests: 2, input_tokens: 20, output_tokens: 10, total_tokens: 30 },
+      });
+    },
+  });
+
+  const resumed = await norilu.runs.resume(THREAD_ID, {
+    space: "org_acme",
+    user: "usr_42",
+    approved: true,
+  });
+  assert.equal(resumed.status, "completed");
+  assert.deepEqual(posted[0].body.decisions, [{ call_id: "call_refund_1", approve: true }]);
+  assert.equal(posted[0].body.turn_id, "turn_pending");
+
+  pendingCalls = [
+    { call_id: "call_1", name: "a", arguments: "{}" },
+    { call_id: "call_2", name: "b", arguments: "{}" },
+  ];
+  await assert.rejects(
+    () => norilu.runs.resume(THREAD_ID, { space: "org_acme", user: "usr_42", approved: true }),
+    (error) => error instanceof NoriluError && error.code === "ambiguous_approval",
+  );
+});
+
+test("tokens.create returns both camelCase and wire-compatible expires_at, and tokens.revoke supports tokenId or scope", async () => {
+  const requests = [];
+  const norilu = new Norilu({
+    apiKey: API_KEY,
+    baseUrl: "https://api.example.test",
+    fetch: async (url, init) => {
+      const body = JSON.parse(String(init.body));
+      requests.push({ url, body });
+      if (url.endsWith("/tokens"))
+        return Response.json(
+          {
+            token: "nrl_bt_scoped_token",
+            token_id: "bt_11111111-1111-4111-8111-111111111111",
+            expires_at: "2026-11-26T09:30:00.000Z",
+            scope: {
+              space: "org_acme",
+              user: "usr_42",
+              agent_id: "def_billing",
+              permissions: ["run", "approve"],
+            },
+          },
+          { status: 201 },
+        );
+      return Response.json({ revoked: 1 });
+    },
+  });
+
+  const issued = await norilu.tokens.create({
+    space: "org_acme",
+    user: "usr_42",
+    agent: "def_billing",
+    permissions: ["run", "approve"],
+    allowedOrigins: ["https://app.lyno-app.com"],
+    ttlSeconds: 300,
+  });
+
+  assert.equal(issued.token, "nrl_bt_scoped_token");
+  assert.equal(issued.tokenId, "bt_11111111-1111-4111-8111-111111111111");
+  assert.equal(issued.expiresAt, "2026-11-26T09:30:00.000Z");
+  assert.equal(issued.expires_at, "2026-11-26T09:30:00.000Z");
+  assert.deepEqual(requests[0].body.allowed_origins, ["https://app.lyno-app.com"]);
+
+  await norilu.tokens.revoke({ tokenId: issued.tokenId });
+  assert.deepEqual(requests[1].body, { token_id: issued.tokenId });
+
+  await norilu.tokens.revoke({ space: "org_acme", user: "usr_42" });
+  assert.deepEqual(requests[2].body, { space: "org_acme", user: "usr_42" });
+});
+
+test("maps API errors and Retry-After headers into NoriluError", async () => {
+  const norilu = new Norilu({
+    apiKey: API_KEY,
+    baseUrl: "https://api.example.test",
+    fetch: async () =>
+      new Response(
+        JSON.stringify({ error: { code: "rate_limited", message: "Too many requests." } }),
+        { status: 429, headers: { "content-type": "application/json", "retry-after": "15" } },
+      ),
+  });
+
+  await assert.rejects(
+    () => norilu.threads.list({ space: "org_acme" }),
+    (error) =>
+      error instanceof NoriluError &&
+      error.status === 429 &&
+      error.code === "rate_limited" &&
+      error.retryAfterSeconds === 15,
+  );
+});
+
+test("supports threads.create, runs.send, runs.cancel, and dual CJS entrypoints", async () => {
+  const cjs = require("../dist/cjs/index.js");
+  assert.equal(typeof cjs.Norilu, "function");
+  assert.equal(typeof cjs.createNoriluServer, "function");
+
+  const calls = [];
+  const norilu = new cjs.Norilu({
+    apiKey: API_KEY,
+    baseUrl: "https://api.example.test",
+    fetch: async (url, init) => {
+      calls.push({
+        url,
+        method: init.method,
+        body: init.body ? JSON.parse(String(init.body)) : null,
+      });
+      if (url.endsWith("/threads"))
+        return Response.json(
+          {
+            id: THREAD_ID,
+            space: "org_acme",
+            user: "usr_42",
+            agent_id: "def_billing",
+            version: 1,
+            created_at: "2026-11-26T00:00:00.000Z",
+            session: { id: "sess_1", object: "agent.session", created_at: 1, status: "idle" },
+            turns: [],
+          },
+          { status: 201 },
+        );
+      if (url.endsWith("/messages"))
+        return Response.json({
+          thread_id: THREAD_ID,
+          id: "turn_2",
+          session_id: "sess_1",
+          status: "completed",
+          output: "Follow-up sent.",
+          approvals: [],
+          items: [],
+          usage: { requests: 1, input_tokens: 4, output_tokens: 3, total_tokens: 7 },
+        });
+      return new Response(null, { status: 204 });
+    },
+  });
+
+  const created = await norilu.threads.create("def_billing", { space: "org_acme", user: "usr_42" });
+  assert.equal(created.id, THREAD_ID);
+
+  const reply = await norilu.runs.send(THREAD_ID, {
+    space: "org_acme",
+    user: "usr_42",
+    input: "Follow up on invoice #1042",
+  });
+  assert.equal(reply.output, "Follow-up sent.");
+
+  await norilu.runs.cancel(THREAD_ID, { space: "org_acme", user: "usr_42" });
+  assert.deepEqual(
+    calls.map((c) => `${c.method} ${c.url}`),
+    [
+      "POST https://api.example.test/api/v1/threads",
+      `POST https://api.example.test/api/v1/threads/${THREAD_ID}/messages`,
+      `POST https://api.example.test/api/v1/threads/${THREAD_ID}/cancel`,
+    ],
+  );
+});

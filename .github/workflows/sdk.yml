@@ -12,4 +12,4 @@ jobs:
           node-version: 24
       - run: npm ci --no-audit --no-fund
       - run: npm run check
-      - run: npm pack --dry-run
+      - run: npm run pack:check

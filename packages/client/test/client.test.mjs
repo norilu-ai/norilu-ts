@@ -4,7 +4,7 @@ import { createRequire } from "node:module";
 import { readFile, mkdtemp, mkdir, symlink, writeFile, rm } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createNoriluClient, NoriluClientError } from "../dist/esm/index.js";
 import {
@@ -492,10 +492,11 @@ test("publishable CommonJS and ESM artifacts contain no browser-only globals", a
       join(directory, "cjs.cts"),
       'import client = require("@norilu/client"); import type {ThreadSnapshot,OperationReceipt} from "@norilu/client/contract"; const value:ThreadSnapshot|null=null; const operation:OperationReceipt|null=null; void value; void operation; client.createNoriluClient({getToken:async()=>"nrl_bt_test"});',
     );
+    const pkgRequire = createRequire(import.meta.url);
     execFileSync(
       process.execPath,
       [
-        fileURLToPath(new URL("../node_modules/typescript/bin/tsc", import.meta.url)),
+        pkgRequire.resolve("typescript/bin/tsc"),
         "--noEmit",
         "--strict",
         "--target",
@@ -509,7 +510,7 @@ test("publishable CommonJS and ESM artifacts contain no browser-only globals", a
         "--types",
         "node",
         "--typeRoots",
-        fileURLToPath(new URL("../node_modules/@types", import.meta.url)),
+        dirname(dirname(pkgRequire.resolve("@types/node/package.json"))),
         join(directory, "esm.mts"),
         join(directory, "cjs.cts"),
       ],

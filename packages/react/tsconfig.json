@@ -1,0 +1,18 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2022", "DOM"],
+    "jsx": "react-jsx",
+    "strict": true,
+    "declaration": true,
+    "skipLibCheck": true,
+    "outDir": "dist/esm",
+    "paths": {
+      "@norilu/client": ["../client/dist/esm/index.d.ts", "../client/src/index.ts"]
+    },
+    "types": ["node"]
+  },
+  "include": ["src"]
+}
