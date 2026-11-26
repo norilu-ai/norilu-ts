@@ -26,6 +26,7 @@ import {
   type Transport,
 } from "./transport";
 import { readSnapshot, readStream, isSummary, isArtifact, readOperationReceipt } from "./stream";
+import { resolveNoriluTheme, type NoriluTheme } from "./theme";
 export * from "./contract";
 export * from "./theme";
 export { NoriluClientError, type ClientOptions, type ClientToken } from "./transport";
@@ -327,6 +328,26 @@ export function createNoriluClient(options: ClientOptions) {
   };
   return {
     threads,
+    async getTheme(): Promise<NoriluTheme> {
+      const value: unknown = await (await transport.request("/theme")).json();
+      transport.assertActive();
+      if (!isRecord(value))
+        throw new NoriluClientError(0, "invalid_response", "Invalid embed theme response");
+      const parsed = value as NoriluTheme;
+      try {
+        resolveNoriluTheme({}, parsed, "light");
+        resolveNoriluTheme({}, parsed, "dark");
+      } catch (cause) {
+        throw new NoriluClientError(
+          0,
+          "invalid_response",
+          cause instanceof Error ? cause.message : "Invalid embed theme response",
+          undefined,
+          { cause },
+        );
+      }
+      return parsed;
+    },
     thread({ agentId, threadId }: { agentId: string; threadId?: string }): ThreadClient {
       transport.assertActive();
       if (!agentId) throw new Error("agentId is required");

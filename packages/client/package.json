@@ -1,0 +1,44 @@
+{
+  "name": "@norilu/client",
+  "version": "0.2.0-preview.0",
+  "type": "module",
+  "description": "DOM-free token-authenticated Norilu thread client",
+  "files": [
+    "dist"
+  ],
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
+    },
+    "./contract": {
+      "types": "./dist/esm/contract.d.ts"
+    }
+  },
+  "scripts": {
+    "format": "oxfmt .",
+    "format:check": "oxfmt --check .",
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "check": "npm run format:check && npm run check:contract && npm run typecheck && npm test",
+    "generate:contract": "node scripts/generate-contract.mjs",
+    "check:contract": "node scripts/generate-contract.mjs --check"
+  },
+  "dependencies": {
+    "eventsource-parser": "3.1.1"
+  },
+  "devDependencies": {
+    "@cfworker/json-schema": "4.1.1",
+    "@types/node": "24.10.1",
+    "openapi-typescript": "7.13.0",
+    "oxfmt": "0.71.0",
+    "typescript": "5.9.3"
+  }
+}
