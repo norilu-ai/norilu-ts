@@ -6,6 +6,8 @@ import { Norilu, NoriluError, createNoriluServer } from "../dist/esm/index.js";
 const require = createRequire(import.meta.url);
 
 const THREAD_ID = "thr_11111111-1111-4111-8111-111111111111";
+const SPACE_ID = "cs_22222222-2222-4222-8222-222222222222";
+const LINK_ID = "cl_33333333-3333-4333-8333-333333333333";
 const API_KEY = "nrl_sk_test_secret_key_123456";
 
 function sseResponse(events, headers = {}) {
@@ -82,12 +84,12 @@ test("runs.stream parses SSE events and exposes x-norilu-thread-id header", asyn
     fetch: async () =>
       sseResponse(
         [
-          { type: "turn.started", turn_id: "turn_stream" },
+          { type: "turn.started", turn_id: "turn_stream", session_id: "sess_1" },
           { type: "output_text.delta", delta: "Hello " },
           { type: "output_text.delta", delta: "Lyno" },
           {
             type: "turn.completed",
-            result: {
+            turn: {
               id: "turn_stream",
               session_id: "sess_1",
               status: "completed",
@@ -183,8 +185,13 @@ test("runs.resume resolves a single pending approval automatically and fails clo
     approved: true,
   });
   assert.equal(resumed.status, "completed");
-  assert.deepEqual(posted[0].body.decisions, [{ call_id: "call_refund_1", approve: true }]);
-  assert.equal(posted[0].body.turn_id, "turn_pending");
+  assert.deepEqual(posted[0].body, {
+    space: "org_acme",
+    user: "usr_42",
+    turn_id: "turn_pending",
+    decisions: [{ call_id: "call_refund_1", approve: true }],
+    stream: false,
+  });
 
   pendingCalls = [
     { call_id: "call_1", name: "a", arguments: "{}" },
@@ -219,7 +226,7 @@ test("tokens.create returns both camelCase and wire-compatible expires_at, and t
           },
           { status: 201 },
         );
-      return Response.json({ revoked: 1 });
+      return Response.json({ revoked: true });
     },
   });
 
@@ -249,15 +256,20 @@ test("maps API errors and Retry-After headers into NoriluError", async () => {
   const norilu = new Norilu({
     apiKey: API_KEY,
     baseUrl: "https://api.example.test",
-    fetch: async () =>
-      new Response(
+    fetch: async (url) => {
+      assert.equal(
+        url,
+        `https://api.example.test/api/v1/threads?space=org_acme&after=${THREAD_ID}`,
+      );
+      return new Response(
         JSON.stringify({ error: { code: "rate_limited", message: "Too many requests." } }),
         { status: 429, headers: { "content-type": "application/json", "retry-after": "15" } },
-      ),
+      );
+    },
   });
 
   await assert.rejects(
-    () => norilu.threads.list({ space: "org_acme" }),
+    () => norilu.threads.list({ space: "org_acme", cursor: THREAD_ID }),
     (error) =>
       error instanceof NoriluError &&
       error.status === 429 &&
@@ -329,4 +341,78 @@ test("supports threads.create, runs.send, runs.cancel, and dual CJS entrypoints"
       `POST https://api.example.test/api/v1/threads/${THREAD_ID}/cancel`,
     ],
   );
+});
+
+test("connectLinks.create and connectLinks.revoke validate IDs and match the wire contract", async () => {
+  const calls = [];
+  const norilu = new Norilu({
+    apiKey: API_KEY,
+    baseUrl: "https://api.example.test",
+    fetch: async (url, init) => {
+      calls.push({
+        url,
+        method: init.method,
+        body: init.body ? JSON.parse(String(init.body)) : undefined,
+      });
+      if (init.method === "POST")
+        return Response.json(
+          {
+            id: LINK_ID,
+            url: "https://api.example.test/connect/signed.jwt.token",
+            expiresAt: "2026-11-26T10:00:00.000Z",
+          },
+          { status: 201 },
+        );
+      return Response.json({ revoked: true });
+    },
+  });
+
+  await assert.rejects(
+    () =>
+      norilu.connectLinks.create("org_acme", {
+        provider: "gmail",
+        returnUrl: "https://customer.example/done",
+      }),
+    (error) => error instanceof NoriluError && error.code === "invalid_customer_space_id",
+  );
+  await assert.rejects(
+    () => norilu.connectLinks.revoke(SPACE_ID, "../other"),
+    (error) => error instanceof NoriluError && error.code === "invalid_connect_link_id",
+  );
+  assert.equal(calls.length, 0);
+
+  const basic = await norilu.connectLinks.create(SPACE_ID, {
+    provider: "google-analytics",
+    returnUrl: "https://customer.example/done",
+  });
+  assert.equal(basic.id, LINK_ID);
+  assert.equal(basic.url, "https://api.example.test/connect/signed.jwt.token");
+  assert.equal(basic.expiresAt, "2026-11-26T10:00:00.000Z");
+  assert.deepEqual(calls[0], {
+    url: `https://api.example.test/api/v1/customer-spaces/${SPACE_ID}/connect-links`,
+    method: "POST",
+    body: {
+      provider: "google-analytics",
+      returnUrl: "https://customer.example/done",
+    },
+  });
+
+  await norilu.connectLinks.create(SPACE_ID, {
+    provider: "gmail",
+    level: "read-draft",
+    returnUrl: "https://customer.example/done",
+  });
+  assert.deepEqual(calls[1].body, {
+    provider: "gmail",
+    level: "read-draft",
+    returnUrl: "https://customer.example/done",
+  });
+
+  const revoked = await norilu.connectLinks.revoke(SPACE_ID, LINK_ID);
+  assert.deepEqual(revoked, { revoked: true });
+  assert.deepEqual(calls[2], {
+    url: `https://api.example.test/api/v1/customer-spaces/${SPACE_ID}/connect-links/${LINK_ID}`,
+    method: "DELETE",
+    body: undefined,
+  });
 });

@@ -1,12 +1,22 @@
 import { parseEventStream } from "./stream";
-import { createServerTransport, NoriluError, parseThreadId } from "./transport";
+import {
+  createServerTransport,
+  NoriluError,
+  parseConnectLinkId,
+  parseCustomerSpaceId,
+  parseThreadId,
+} from "./transport";
 import type {
+  ConnectLink,
+  CreateConnectLinkOptions,
   CreateThreadOptions,
   CreateTokenOptions,
   ListThreadsOptions,
   NoriluOptions,
   NoriluRunStream,
   ResumeRunOptions,
+  RevokeConnectLinkOptions,
+  RevokeConnectLinkResult,
   RevokeTokenOptions,
   RunResult,
   ScopedToken,
@@ -39,7 +49,7 @@ function linkAbort(signal?: AbortSignal): AbortController {
 function scopeQuery(scope: ThreadScope & { cursor?: string }): string {
   const params = new URLSearchParams({ space: scope.space });
   if (scope.user !== undefined) params.set("user", scope.user);
-  if (scope.cursor !== undefined) params.set("cursor", scope.cursor);
+  if (scope.cursor !== undefined) params.set("after", scope.cursor);
   return "?" + params.toString();
 }
 
@@ -131,7 +141,6 @@ export class Norilu {
       ...scopeBody(options),
       turn_id: turnId,
       decisions,
-      idempotency_key: options.idempotencyKey ?? crypto.randomUUID(),
       stream,
     };
   }
@@ -306,16 +315,48 @@ export class Norilu {
       };
     },
 
-    revoke: async (options: RevokeTokenOptions): Promise<{ revoked: number }> => {
+    revoke: async (options: RevokeTokenOptions): Promise<{ revoked: boolean }> => {
       const body =
         "tokenId" in options
           ? { token_id: options.tokenId }
           : { space: options.space, user: options.user };
-      return this.transport.json<{ revoked: number }>("/api/v1/tokens/revoke", {
+      return this.transport.json<{ revoked: boolean }>("/api/v1/tokens/revoke", {
         method: "POST",
         body,
         signal: options.signal,
       });
+    },
+  };
+
+  readonly connectLinks = {
+    create: async (spaceId: string, options: CreateConnectLinkOptions): Promise<ConnectLink> => {
+      const id = parseCustomerSpaceId(spaceId);
+      const body: Record<string, unknown> = {
+        provider: options.provider,
+        returnUrl: options.returnUrl,
+      };
+      if (options.level !== undefined) body.level = options.level;
+      return this.transport.json<ConnectLink>(`/api/v1/customer-spaces/${id}/connect-links`, {
+        method: "POST",
+        body,
+        signal: options.signal,
+      });
+    },
+
+    revoke: async (
+      spaceId: string,
+      linkId: string,
+      options: RevokeConnectLinkOptions = {},
+    ): Promise<RevokeConnectLinkResult> => {
+      const id = parseCustomerSpaceId(spaceId);
+      const link = parseConnectLinkId(linkId);
+      return this.transport.json<RevokeConnectLinkResult>(
+        `/api/v1/customer-spaces/${id}/connect-links/${link}`,
+        {
+          method: "DELETE",
+          signal: options.signal,
+        },
+      );
     },
   };
 }

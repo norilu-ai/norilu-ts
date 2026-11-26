@@ -46,4 +46,13 @@ const token = await norilu.tokens.create({
   allowedOrigins: ["https://app.example.com"],
   ttlSeconds: 300,
 });
+
+// 5. Issue or revoke a single-use customer connector link (requires `spaces:write`)
+const link = await norilu.connectLinks.create(customerSpace.id, {
+  provider: "gmail",
+  level: "read-draft",
+  returnUrl: "https://app.example.com/settings/integrations",
+});
+
+await norilu.connectLinks.revoke(customerSpace.id, link.id);
 ```
