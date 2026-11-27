@@ -1,6 +1,8 @@
 import { createParser } from "eventsource-parser";
 import { NoriluClientError, isRecord } from "./transport";
 import type {
+  ApprovalList,
+  PendingApproval,
   ChatEvent,
   PendingToolCall,
   ToolActivity,
@@ -37,8 +39,36 @@ function isApproval(value: unknown): value is PendingToolCall {
     isRecord(value) &&
     typeof value.call_id === "string" &&
     typeof value.name === "string" &&
+    (value.tier === undefined || typeof value.tier === "string") &&
+    (value.can_approve === undefined || typeof value.can_approve === "boolean") &&
     (typeof value.arguments === "string" || value.arguments === null)
   );
+}
+function isPendingApproval(item: unknown): item is PendingApproval {
+  return (
+    isRecord(item) &&
+    typeof item.thread_id === "string" &&
+    typeof item.turn_id === "string" &&
+    typeof item.space === "string" &&
+    (item.user === null || typeof item.user === "string") &&
+    typeof item.agent_id === "string" &&
+    typeof item.created_at === "number" &&
+    Array.isArray(item.approvals) &&
+    item.approvals.length > 0 &&
+    item.approvals.every(
+      (call) =>
+        isApproval(call) && typeof call.tier === "string" && typeof call.can_approve === "boolean",
+    )
+  );
+}
+export function readApprovalList(value: unknown): ApprovalList {
+  if (!isRecord(value) || !Array.isArray(value.data) || !value.data.every(isPendingApproval))
+    throw invalid();
+  return { data: value.data };
+}
+export function readResult(value: unknown): TurnResult {
+  if (!isResult(value)) throw invalid();
+  return value;
 }
 function isActivity(value: unknown): value is ToolActivity {
   return (

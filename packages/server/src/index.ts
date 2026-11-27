@@ -7,6 +7,8 @@ import {
   parseThreadId,
 } from "./transport";
 import type {
+  ApprovalList,
+  ListApprovalsOptions,
   ConnectLink,
   CreateConnectLinkOptions,
   CreateThreadOptions,
@@ -140,6 +142,8 @@ export class Norilu {
     return {
       ...scopeBody(options),
       turn_id: turnId,
+      ...(options.actor === undefined ? {} : { actor: options.actor }),
+      ...(options.note === undefined ? {} : { note: options.note }),
       decisions,
       stream,
     };
@@ -289,6 +293,17 @@ export class Norilu {
     },
   };
 
+  readonly approvals = {
+    list: async (options: ListApprovalsOptions): Promise<ApprovalList> => {
+      const query = new URLSearchParams({ space: options.space });
+      if (options.user !== undefined) query.set("user", options.user);
+      if (options.tier !== undefined) query.set("tier", options.tier);
+      return this.transport.json<ApprovalList>("/api/v1/approvals?" + query, {
+        signal: options.signal,
+      });
+    },
+  };
+
   readonly tokens = {
     create: async (options: CreateTokenOptions): Promise<ScopedToken> => {
       const body: Record<string, unknown> = {
@@ -297,6 +312,9 @@ export class Norilu {
         agent_id: options.agent,
       };
       if (options.permissions !== undefined) body.permissions = options.permissions;
+      if (options.approvalTiers !== undefined) body.approval_tiers = options.approvalTiers;
+      if (options.approvalTools !== undefined) body.approval_tools = options.approvalTools;
+      if (options.actor !== undefined) body.actor = options.actor;
       if (options.allowedOrigins !== undefined) body.allowed_origins = options.allowedOrigins;
       if (options.ttlSeconds !== undefined) body.ttl_seconds = options.ttlSeconds;
       if (options.clientType !== undefined) body.client_type = options.clientType;

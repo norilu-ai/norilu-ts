@@ -1,4 +1,33 @@
 @layer norilu {
+  .nrl-queue,
+  .nrl-queue-item,
+  .nrl-queue-note {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--norilu-spacing-unit, 4px) * 3);
+  }
+  .nrl-queue {
+    padding: calc(var(--norilu-spacing-unit, 4px) * 4);
+  }
+  .nrl-queue-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: calc(var(--norilu-spacing-unit, 4px) * 3);
+    flex-wrap: wrap;
+  }
+  .nrl-queue-list {
+    display: flex;
+    flex-direction: column;
+    gap: calc(var(--norilu-spacing-unit, 4px) * 6);
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+  .nrl-queue-item {
+    min-width: 0;
+  }
+
   .nrl-root {
     font-family: var(--norilu-font-family, system-ui, -apple-system, sans-serif);
     font-size: var(--norilu-base-size, 14px);

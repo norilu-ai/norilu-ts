@@ -52,3 +52,27 @@ export function AssistantPanel({ orgId, userId }: { orgId: string; userId: strin
 ```
 
 Or use `useAgentThread()` directly to build a fully custom UI on top of the same streaming & approval state machine.
+
+### Scoped approvals and reviewer handoff
+
+End customers authenticate only in your app; CFOs and other reviewers need no Norilu account.
+Your backend maps its roles to `permissions: ["run", "approve"]`, `approvalTiers: ["low", "high"]`,
+optional `approvalTools`, and `actor: { id, role, email }` in `norilu.tokens.create()`.
+Omitting tiers retains all-tier authority; `["*"]` explicitly allows all tiers,
+while `[]` allows none. Agent approval rules default to `tier: "low"`.
+
+```tsx
+<NoriluProvider getToken={getToken} scopeKey={`${spaceId}:${userId}`} theme="space">
+  <ApprovalQueue tier="high" />
+</NoriluProvider>
+```
+
+Import `ApprovalQueue` from `@norilu/react` and the existing stylesheet. It uses
+`--norilu-*` theme tokens, shows loading/errors/empty state, and supports decision
+notes. Refresh occurs on mount, after decisions and from the Refresh button.
+For your own UI, `usePendingApprovals({ tier? })` returns `approvals`, `loading`,
+`resolving`, `error`, `refresh()` and `resolve(approval, decisions, { note? })`.
+Change the provider `scopeKey` on user/space switches to discard prior state.
+`ApprovalCard` shows “Requires approval from an authorized reviewer” without action
+buttons when the reviewer lacks authority. `AgentThread` also supports its existing
+custom `ApprovalCard` slot for host escalation UI.

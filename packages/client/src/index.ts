@@ -1,4 +1,5 @@
 import type {
+  ApprovalList,
   Artifact,
   MessageRequest,
   DecisionRequest,
@@ -25,7 +26,15 @@ import {
   type ClientOptions,
   type Transport,
 } from "./transport";
-import { readSnapshot, readStream, isSummary, isArtifact, readOperationReceipt } from "./stream";
+import {
+  readApprovalList,
+  readResult,
+  readSnapshot,
+  readStream,
+  isSummary,
+  isArtifact,
+  readOperationReceipt,
+} from "./stream";
 import { resolveNoriluTheme, type NoriluTheme } from "./theme";
 export * from "./contract";
 export * from "./theme";
@@ -206,7 +215,7 @@ function snapshotState(snapshot: ThreadSnapshot): ThreadState {
   const last = snapshot.turns.at(-1);
   const pending =
     snapshot.session.status === "requires_action" && last?.result?.status === "requires_action"
-      ? { turnId: last.id, calls: last.result.approvals, canApprove: snapshot.can_approve }
+      ? { turnId: last.id, calls: last.result.approvals, canApprove: last.result.can_approve }
       : null;
   const waiting =
     last?.error?.code === "execution_waiting" || snapshot.session.recovery !== undefined;
@@ -328,6 +337,42 @@ export function createNoriluClient(options: ClientOptions) {
   };
   return {
     threads,
+    approvals: {
+      async list({
+        tier,
+        signal,
+      }: { tier?: string; signal?: AbortSignal } = {}): Promise<ApprovalList> {
+        const value: unknown = await (
+          await transport.request(
+            "/approvals" + (tier === undefined ? "" : "?tier=" + encodeURIComponent(tier)),
+            { signal },
+          )
+        ).json();
+        transport.assertActive();
+        return readApprovalList(value);
+      },
+      async resolve(
+        threadId: string,
+        turnId: string,
+        decisions: Decision[],
+        options: { note?: string; idempotencyKey?: string; signal?: AbortSignal } = {},
+      ): Promise<TurnResult> {
+        const value: unknown = await (
+          await transport.request("/threads/" + identifier(threadId) + "/decisions", {
+            ...jsonRequest({
+              turn_id: turnId,
+              decisions,
+              stream: false,
+              idempotency_key: options.idempotencyKey ?? crypto.randomUUID(),
+              ...(options.note === undefined ? {} : { note: options.note }),
+            } satisfies DecisionRequest),
+            signal: options.signal,
+          })
+        ).json();
+        transport.assertActive();
+        return readResult(value);
+      },
+    },
     async getTheme(): Promise<NoriluTheme> {
       const value: unknown = await (await transport.request("/theme")).json();
       transport.assertActive();
@@ -670,7 +715,10 @@ function createThread(
     },
     async approve(decisions, options = {}) {
       const pending = store.getSnapshot().pendingApproval;
-      if (pending && !pending.canApprove)
+      if (
+        pending &&
+        (!pending.canApprove || pending.calls.some((call) => call.can_approve === false))
+      )
         throw new NoriluClientError(
           403,
           "approval_permission_required",

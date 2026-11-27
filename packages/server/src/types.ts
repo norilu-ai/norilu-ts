@@ -23,10 +23,38 @@ export interface NoriluOptions {
   timeoutMs?: number;
 }
 
+export interface ApprovalActor {
+  id: string;
+  role?: string;
+  email?: string;
+}
+export interface ApprovalResolution {
+  actor: ApprovalActor;
+  note?: string;
+}
+export interface PendingApproval {
+  thread_id: string;
+  turn_id: string;
+  space: string;
+  user: string | null;
+  agent_id: string;
+  created_at: number;
+  approvals: (PendingToolCall & { can_approve: boolean })[];
+}
+export interface ApprovalList {
+  data: PendingApproval[];
+}
+export interface ListApprovalsOptions extends ThreadScope {
+  tier?: string;
+  signal?: AbortSignal;
+}
+
 export interface PendingToolCall {
   call_id: string;
   name: string;
   arguments: string | null;
+  tier?: string;
+  can_approve?: boolean;
 }
 
 export interface ToolActivity {
@@ -57,6 +85,7 @@ export interface RunResult {
   status: "completed" | "requires_action" | "failed" | "cancelled";
   output: Json | null;
   approvals: PendingToolCall[];
+  resolved_by?: ApprovalResolution;
   items: Json[];
   usage: TurnUsage;
   error?: { code: string; message: string } | null;
@@ -151,6 +180,8 @@ export interface ApprovalDecision {
 }
 
 export interface ResumeRunOptions extends ThreadScope {
+  actor?: ApprovalActor;
+  note?: string;
   /** Turn ID waiting for approval. Resolved automatically from the thread when omitted. */
   turnId?: string;
   /** Explicit per-call decisions. */
@@ -182,6 +213,11 @@ export interface CreateTokenOptions {
   /** Agent ID (`def_...`). */
   agent: string;
   permissions?: EmbedPermission[];
+  /** Omitted grants every tier with approve permission. An empty array grants none. */
+  approvalTiers?: string[];
+  /** Optional allowlist of catalog or runtime tool names. */
+  approvalTools?: string[];
+  actor?: ApprovalActor;
   /** Allowed browser origins (required when `clientType` is `"browser"`, the default). */
   allowedOrigins?: string[];
   /** Token TTL in seconds (clamped server-side to 60–900, default 300). */
@@ -202,6 +238,9 @@ export interface ScopedToken {
     user: string;
     agent_id: string;
     permissions: EmbedPermission[];
+    approval_tiers?: string[];
+    approval_tools?: string[];
+    actor?: ApprovalActor;
   };
 }
 

@@ -1,5 +1,22 @@
 /** Generated from browser-v1.openapi.json; run npm run generate:contract. */
 export interface paths {
+  "/api/embed/v1/approvals": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List authorized pending approvals across the token customer space */
+    get: operations["listApprovals"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/embed/v1/threads": {
     parameters: {
       query?: never;
@@ -177,6 +194,23 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
   schemas: {
+    PendingApprovalQueue: {
+      data: {
+        thread_id: string;
+        turn_id: string;
+        space: string;
+        user: string | null;
+        agent_id: string;
+        created_at: number;
+        approvals: {
+          call_id: string;
+          name: string;
+          arguments: string | null;
+          tier: string;
+          can_approve: boolean;
+        }[];
+      }[];
+    };
     EmbedOperationReceipt: {
       request_key: string;
       /** @enum {string} */
@@ -332,6 +366,15 @@ export interface components {
                 call_id: string;
                 approve: boolean;
               }[];
+              resolved_by?: {
+                actor: {
+                  id: string;
+                  role?: string;
+                  /** Format: email */
+                  email?: string;
+                };
+                note?: string;
+              };
             };
         result: components["schemas"]["EmbedTurnResult"] | null;
         activity: {
@@ -406,7 +449,18 @@ export interface components {
         call_id: string;
         name: string;
         arguments: string | null;
+        tier: string;
+        can_approve: boolean;
       }[];
+      resolved_by?: {
+        actor: {
+          id: string;
+          role?: string;
+          /** Format: email */
+          email?: string;
+        };
+        note?: string;
+      };
       usage:
         | {
             /** @enum {string} */
@@ -523,6 +577,7 @@ export interface components {
       file_ids: string[];
     };
     EmbedDecision: {
+      note?: string;
       turn_id: string;
       decisions: {
         call_id: string;
@@ -557,6 +612,109 @@ export interface components {
 }
 export type $defs = Record<string, never>;
 export interface operations {
+  listApprovals: {
+    parameters: {
+      query?: {
+        tier?: string;
+      };
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description OK */
+      200: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PendingApprovalQueue"];
+        };
+      };
+      /** @description The client request, authority or runtime is unavailable. */
+      400: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AgentApiError"];
+        };
+      };
+      /** @description The client request, authority or runtime is unavailable. */
+      401: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AgentApiError"];
+        };
+      };
+      /** @description The client request, authority or runtime is unavailable. */
+      403: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AgentApiError"];
+        };
+      };
+      /** @description The client request, authority or runtime is unavailable. */
+      404: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AgentApiError"];
+        };
+      };
+      /** @description The client request, authority or runtime is unavailable. */
+      409: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AgentApiError"];
+        };
+      };
+      /** @description The client request, authority or runtime is unavailable. */
+      413: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AgentApiError"];
+        };
+      };
+      /** @description The client request, authority or runtime is unavailable. */
+      415: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AgentApiError"];
+        };
+      };
+      /** @description The client request, authority or runtime is unavailable. */
+      429: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AgentApiError"];
+        };
+      };
+      /** @description The client request, authority or runtime is unavailable. */
+      503: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AgentApiError"];
+        };
+      };
+    };
+  };
   listThreads: {
     parameters: {
       query?: {
