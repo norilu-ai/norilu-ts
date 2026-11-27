@@ -39,6 +39,9 @@
   "devDependencies": {
     "@types/node": "24.10.1",
     "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "0.28.2",
+    "jsdom": "^26.1.0",
     "oxfmt": "0.71.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",

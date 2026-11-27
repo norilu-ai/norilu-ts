@@ -41,6 +41,8 @@ export interface NoriluProviderProps {
   theme?: NoriluTheme | "space";
   /** Optional SSR/initial theme used while `theme="space"` fetches from Norilu (zero FOUC). */
   initialSpaceTheme?: NoriluTheme;
+  /** Local overrides layered above a fetched Space Theme. */
+  spaceThemeOverrides?: NoriluTheme;
   /** Optional callback when `theme="space"` fails to load (provider safely retains defaults). */
   onThemeError?: (error: unknown) => void;
   /** Explicit color scheme override (defaults to `"light"` during SSR, matches `prefers-color-scheme` in browser). */
@@ -56,6 +58,7 @@ export function NoriluProvider({
   scopeKey = "default",
   theme,
   initialSpaceTheme,
+  spaceThemeOverrides,
   onThemeError,
   colorScheme,
   className,
@@ -115,15 +118,17 @@ export function NoriluProvider({
   const resolvedTheme = useMemo(
     () =>
       theme === "space"
-        ? resolveNoriluTheme({}, loadedSpaceTheme, colorScheme ?? systemScheme)
+        ? resolveNoriluTheme(spaceThemeOverrides, loadedSpaceTheme, colorScheme ?? systemScheme)
         : resolveNoriluTheme(theme, undefined, colorScheme ?? systemScheme),
-    [theme, loadedSpaceTheme, colorScheme, systemScheme],
+    [theme, loadedSpaceTheme, spaceThemeOverrides, colorScheme, systemScheme],
   );
 
   const fontUrl = resolvedTheme.typography.fontStylesheetUrl;
   useEffect(() => {
     if (!fontUrl || typeof document === "undefined" || !isAllowedFontStylesheetUrl(fontUrl)) return;
-    const existing = document.querySelector(`link[rel="stylesheet"][href="${fontUrl}"]`);
+    const existing = Array.from(
+      document.head.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]'),
+    ).some((link) => link.href === new URL(fontUrl).href);
     if (existing) return;
     const link = document.createElement("link");
     link.rel = "stylesheet";

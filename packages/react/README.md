@@ -76,3 +76,138 @@ Change the provider `scopeKey` on user/space switches to discard prior state.
 `ApprovalCard` shows “Requires approval from an authorized reviewer” without action
 buttons when the reviewer lacks authority. `AgentThread` also supports its existing
 custom `ApprovalCard` slot for host escalation UI.
+
+## Composable primitives
+
+Import the stylesheet once. All React exports render in Light DOM inside your
+provider and use its `--norilu-*` tokens in `@layer norilu`.
+
+- `ToolStep({ step })` displays running, completed, failed, interrupted and
+  requires-action tool calls. Pass a `ToolCallStep` from `useAgentThread().state`.
+- `ArtifactCard({ artifact, onDownload })` passes only the artifact ID to your
+  scoped download callback, with busy and retryable error states. The default
+  `AgentThread` uses its thread's authenticated artifact download; no public URL
+  or token is put on an anchor.
+- `InterruptButton({ cancel, disabled? })` accepts `useAgentThread().cancel`, waits
+  for cancellation and displays failures.
+- `useThreads()` subscribes to the client's thread store and returns `threads`,
+  `nextCursor`, `loading`, `error`, `refresh()`, `loadMore()`, `create({ agentId })`,
+  `get(id)` and `delete(id)`. Mutations reject on failure and expose `error`.
+  Change the provider's `scopeKey` when switching users or customer spaces.
+
+```tsx
+function Conversations() {
+  const [threadId, setThreadId] = useState<string | null>(null);
+  return (
+    <>
+      <ThreadList
+        agentId="def_assistant"
+        selectedThreadId={threadId}
+        onSelect={(thread) => setThreadId(thread?.id ?? null)}
+      />
+      <AgentThread key={threadId} agentId="def_assistant" threadId={threadId} />
+    </>
+  );
+}
+```
+
+`ThreadList` calls the list/create/get/delete APIs, supports pagination, and reports
+failures without switching or removing the active conversation. The current API
+supplies IDs and timestamps rather than conversation titles.
+
+For a floating copilot, replace `AgentThread` with:
+
+```tsx
+<NoriluProvider getToken={getToken} scopeKey={`${spaceId}:${userId}`} theme="space">
+  <AgentDrawer agentId="def_assistant" title="Assistant" approvals />
+</NoriluProvider>
+```
+
+`approvals` is optional and requires an approval-capable token. Its badge and inbox
+share one `usePendingApprovals()` result, refreshed after decisions, on window
+focus and every 15 seconds. The drawer opens with focus on Close, supports Escape,
+restores launcher focus and retains the conversation when closed. It is a
+nonmodal dialog, so customers can keep interacting with your product.
+
+### Customer connections
+
+```tsx
+<ConnectButton
+  provider="Gmail"
+  connected={gmailConnected}
+  pending={connectionPending}
+  getConnectUrl={async () => {
+    const response = await fetch("/api/customer-connect", { method: "POST" });
+    if (!response.ok) throw new Error("Could not create a connection link.");
+    return response.json(); // { url }, minted by norilu.connectLinks.create() on your server
+  }}
+/>
+```
+
+Alternatively pass `url="https://app.norilu.com/connect/..."`. The button opens a
+popup with no opener, accepts only absolute HTTPS links without URL credentials,
+and reports blocked popups and backend failures. Your backend authenticates the
+customer, selects their space and mints the connect link using `@norilu/server`;
+never expose that server API key. Your app supplies the connected/pending state
+from its own connection status. Use `useAgentThread().state.connectorRequired` to
+show this button alongside the provider and reason requested by a run.
+
+## Hosted script for sites without React
+
+The dashboard build produces `/embed.js`, containing React, ReactDOM, the client,
+components and CSS. Host pages install no packages or global React. The public
+script response supports CORS; API calls still enforce the browser token's
+`allowedOrigins`, permissions and customer-space scope.
+
+```html
+<script src="https://app.norilu.com/embed.js" crossorigin="anonymous"></script>
+<script>
+  const assistant = Norilu.mount({
+    // Omit target to append to document.body. Pass a selector or an element otherwise.
+    target: "#assistant",
+    agentId: "def_assistant",
+    mode: "drawer", // or "inline"
+    getToken: async () => {
+      const response = await fetch("/api/norilu-token", { method: "POST" });
+      if (!response.ok) throw new Error("Sign in to open the assistant.");
+      return response.json();
+    },
+    theme: { colors: { accent: "#2563eb" } },
+    approvals: true, // optional drawer inbox and badge
+  });
+  // Before logout, tenant switches or removing the host view:
+  // assistant.unmount(); then mount again with the new user's getToken callback.
+</script>
+```
+
+Create `#assistant` before this example runs, or omit `target`. `baseUrl` optionally
+selects a different Norilu API deployment. `Norilu.version` identifies the bundled
+SDK release; `/embed.js` has a short cache lifetime and asset ETags for updates.
+
+Each instance owns a Shadow Root. It fetches `GET /api/embed/v1/theme`, merges local
+`theme` overrides, follows the system color scheme for `mode: "auto"`, and applies
+validated variables to `:host`. Font stylesheets are validated against the shared
+Google Fonts HTTPS allowlist and loaded only into `document.head`. A failed Space
+Theme fetch retains defaults plus local overrides. React consumers can get the same
+merge with `theme="space" spaceThemeOverrides={...}`.
+
+Custom elements also accept configuration through JavaScript properties:
+
+```js
+const inbox = document.createElement("norilu-approvals");
+inbox.options = { getToken, agentId: "def_assistant", mode: "inline" };
+document.body.append(inbox);
+// inbox.dispose(); or inbox.remove();
+```
+
+`<norilu-agent>` accepts the same options (including drawer/inline mode). No token
+attributes are supported. `unmount()`, `dispose()` or disconnection unmounts React,
+aborts the client, clears cached tokens and empties the Shadow Root. Reinserted
+elements require fresh `.options`. Tokens stay in memory; requests omit cookies
+and reject redirects. Your backend must mint short-lived browser tokens for the
+actual signed-in user and allowed host origin. Norilu supplies the embedded agent
+and reviewer UI; your application supplies customer login, authorization and billing.
+
+Build and verify locally with `npm run check` in this package. The dashboard's
+normal `npm run build` also builds the script from these sources; no committed
+bundle, SDK checkout installation or cloud deployment is required.
