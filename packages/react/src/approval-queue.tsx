@@ -1,7 +1,11 @@
 import { useState } from "react";
 import type { PendingApproval } from "@norilu/client";
 import { ApprovalCard } from "./agent-thread";
-import { usePendingApprovals, type UsePendingApprovalsOptions } from "./use-pending-approvals";
+import {
+  usePendingApprovals,
+  type UsePendingApprovalsOptions,
+  type UsePendingApprovalsResult,
+} from "./use-pending-approvals";
 
 export interface ApprovalQueueProps extends UsePendingApprovalsOptions {
   className?: string;
@@ -57,6 +61,17 @@ function QueueItem({
 /** An unbranded reviewer inbox scoped by the provider's server-minted token. */
 export function ApprovalQueue({ tier, className }: ApprovalQueueProps) {
   const queue = usePendingApprovals({ tier });
+  return <PendingApprovalsView queue={queue} className={className} />;
+}
+
+/** Shared view lets the drawer's badge and decisions use the same resource. */
+export function PendingApprovalsView({
+  queue,
+  className,
+}: {
+  queue: UsePendingApprovalsResult;
+  className?: string;
+}) {
   return (
     <section
       className={className ? `nrl-queue ${className}` : "nrl-queue"}

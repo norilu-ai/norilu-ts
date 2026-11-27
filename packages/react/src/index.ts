@@ -36,3 +36,10 @@ export type {
   ThreadState,
   ToolCallStep,
 } from "@norilu/client";
+export { ToolStep, ArtifactCard } from "./agent-thread";
+export { InterruptButton, type InterruptButtonProps } from "./interrupt-button";
+export { useThreads, type UseThreadsResult } from "./use-threads";
+export { ThreadList, type ThreadListProps } from "./thread-list";
+export { ConnectButton, type ConnectButtonProps } from "./connect-button";
+export { AgentDrawer, type AgentDrawerProps } from "./agent-drawer";
+export type { ThreadSnapshot, ThreadSummary } from "@norilu/client";

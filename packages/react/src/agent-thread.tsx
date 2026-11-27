@@ -6,6 +6,7 @@ import type {
   ThreadState,
   ToolCallStep,
 } from "@norilu/client";
+import { InterruptButton } from "./interrupt-button";
 import { useAgentThread, type UseAgentThreadOptions } from "./use-agent-thread";
 
 export interface MessageSlotProps {
@@ -67,7 +68,7 @@ function formatArguments(raw: string | null): string {
   }
 }
 
-function DefaultToolCall({ step }: ToolCallSlotProps) {
+export function ToolStep({ step }: ToolCallSlotProps) {
   const statusLabel =
     step.status === "running"
       ? "Running"
@@ -134,17 +135,32 @@ export function ApprovalCard({
   );
 }
 
-function DefaultArtifactCard({ artifact, onDownload }: ArtifactCardSlotProps) {
+export function ArtifactCard({ artifact, onDownload }: ArtifactCardSlotProps) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const download = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await onDownload(artifact.id);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Download failed. Try again.");
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
     <div className="nrl-artifact">
       <span>{artifact.title}</span>
       <button
         type="button"
         className="nrl-button nrl-button--ghost"
-        onClick={() => void onDownload(artifact.id)}
+        disabled={busy}
+        onClick={() => void download()}
       >
-        Download
+        {busy ? "Downloading…" : "Download"}
       </button>
+      {error && <span role="alert">{error}</span>}
     </div>
   );
 }
@@ -169,9 +185,9 @@ export function AgentThread({
 
   const busy = state.status === "streaming" || state.status === "loading";
   const MessageSlot = components?.Message;
-  const ToolCallSlot = components?.ToolCall ?? DefaultToolCall;
+  const ToolCallSlot = components?.ToolCall ?? ToolStep;
   const ApprovalSlot = components?.ApprovalCard ?? ApprovalCard;
-  const ArtifactSlot = components?.ArtifactCard ?? DefaultArtifactCard;
+  const ArtifactSlot = components?.ArtifactCard ?? ArtifactCard;
   const ComposerSlot = components?.Composer;
   const EmptySlot = components?.EmptyState;
 
@@ -345,6 +361,7 @@ export function AgentThread({
           <textarea
             className="nrl-input"
             rows={1}
+            aria-label="Message"
             placeholder={placeholder}
             value={draft}
             disabled={busy}
@@ -357,13 +374,7 @@ export function AgentThread({
             }}
           />
           {busy ? (
-            <button
-              type="button"
-              className="nrl-button nrl-button--danger"
-              onClick={() => void thread.cancel()}
-            >
-              Stop
-            </button>
+            <InterruptButton cancel={thread.cancel} />
           ) : (
             <button
               type="submit"

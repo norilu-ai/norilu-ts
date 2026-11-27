@@ -1,3 +1,5 @@
+import { build } from "esbuild";
+import { embedBuildOptions } from "./embed-options.mjs";
 import { execFileSync } from "node:child_process";
 import { copyFile, mkdir, readdir, readFile, writeFile, rm } from "node:fs/promises";
 import { join } from "node:path";
@@ -39,3 +41,5 @@ for (const format of ["esm", "cjs"]) {
 }
 
 await copyFile("src/styles.css", "dist/styles.css");
+
+await build({ ...embedBuildOptions, outfile: "dist/embed.js" });
