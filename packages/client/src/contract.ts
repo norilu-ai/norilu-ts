@@ -1,6 +1,8 @@
 export type * from "./browser-v1.generated";
 import type { components } from "./browser-v1.generated";
 /** Public wire types come from the browser-audience OpenAPI contract. */
+export type ApprovalList = components["schemas"]["PendingApprovalQueue"];
+export type PendingApproval = ApprovalList["data"][number];
 export type OperationReceipt = components["schemas"]["EmbedOperationReceipt"];
 export type ThreadSnapshot = components["schemas"]["EmbedThreadSnapshot"];
 export type ThreadPage = components["schemas"]["EmbedThreadPage"];

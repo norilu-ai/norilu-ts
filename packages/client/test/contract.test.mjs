@@ -14,7 +14,9 @@ test("HTTP fixture payloads match the canonical browser OpenAPI, including every
   const pending = result({
     status: "requires_action",
     can_approve: false,
-    approvals: [{ call_id: "call_1", name: "write", arguments: null }],
+    approvals: [
+      { call_id: "call_1", name: "write", arguments: null, tier: "high", can_approve: false },
+    ],
   });
   const cases = [
     [

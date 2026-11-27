@@ -57,3 +57,29 @@ if (!globalThis.crypto?.randomUUID) {
   if (!globalThis.crypto) Object.defineProperty(globalThis, "crypto", { value: crypto });
 }
 ```
+
+### Scoped approvals and reviewer handoff
+
+End customers authenticate only in your app; CFOs and other reviewers need no Norilu account.
+Your backend maps its roles to `permissions: ["run", "approve"]`, `approvalTiers: ["low", "high"]`,
+optional `approvalTools`, and `actor: { id, role, email }` in `norilu.tokens.create()`.
+Omitting tiers retains all-tier authority; `["*"]` explicitly allows all tiers,
+while `[]` allows none. Agent approval rules default to `tier: "low"`.
+
+```ts
+const { data } = await client.approvals.list();
+const approval = data[0];
+const result = await client.approvals.resolve(
+  approval.thread_id,
+  approval.turn_id,
+  approval.approvals.map((call) => ({ call_id: call.call_id, approve: true })),
+  { note: "Reviewed by finance", idempotencyKey: crypto.randomUUID() },
+);
+console.log(result.resolved_by);
+```
+
+Pending calls expose `tier` and `can_approve`. The queue includes only complete
+action batches authorized by the token, within its customer space and agent,
+across requesters. Other users’ thread histories remain private.
+Keep the same decision key and note on a retry; refresh after an uncertain response.
+Browser decision actor metadata comes from the verified token, never request input.

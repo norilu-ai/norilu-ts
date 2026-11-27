@@ -87,7 +87,7 @@ function DefaultToolCall({ step }: ToolCallSlotProps) {
   );
 }
 
-function DefaultApprovalCard({
+export function ApprovalCard({
   calls,
   canApprove,
   busy,
@@ -102,10 +102,13 @@ function DefaultApprovalCard({
       {calls.map((call) => (
         <div key={call.call_id} className="nrl-approval-call">
           <div className="nrl-tool-name">{call.name}</div>
-          <pre className="nrl-approval-args">{formatArguments(call.arguments)}</pre>
+          {call.tier && <span className="nrl-tool-status">{call.tier} tier</span>}
+          {call.arguments !== null && (
+            <pre className="nrl-approval-args">{formatArguments(call.arguments)}</pre>
+          )}
         </div>
       ))}
-      {canApprove ? (
+      {canApprove && calls.every((call) => call.can_approve !== false) ? (
         <div className="nrl-approval-actions">
           <button
             type="button"
@@ -125,9 +128,7 @@ function DefaultApprovalCard({
           </button>
         </div>
       ) : (
-        <p className="nrl-message-text">
-          Your current session does not have permission to approve this action.
-        </p>
+        <p className="nrl-message-text">Requires approval from an authorized reviewer</p>
       )}
     </section>
   );
@@ -169,7 +170,7 @@ export function AgentThread({
   const busy = state.status === "streaming" || state.status === "loading";
   const MessageSlot = components?.Message;
   const ToolCallSlot = components?.ToolCall ?? DefaultToolCall;
-  const ApprovalSlot = components?.ApprovalCard ?? DefaultApprovalCard;
+  const ApprovalSlot = components?.ApprovalCard ?? ApprovalCard;
   const ArtifactSlot = components?.ArtifactCard ?? DefaultArtifactCard;
   const ComposerSlot = components?.Composer;
   const EmptySlot = components?.EmptyState;

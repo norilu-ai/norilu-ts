@@ -56,3 +56,27 @@ const link = await norilu.connectLinks.create(customerSpace.id, {
 
 await norilu.connectLinks.revoke(customerSpace.id, link.id);
 ```
+
+### Scoped approvals and reviewer handoff
+
+End customers authenticate only in your app; CFOs and other reviewers need no Norilu account.
+Your backend maps its roles to `permissions: ["run", "approve"]`, `approvalTiers: ["low", "high"]`,
+optional `approvalTools`, and `actor: { id, role, email }` in `norilu.tokens.create()`.
+Omitting tiers retains all-tier authority; `["*"]` explicitly allows all tiers,
+while `[]` allows none. Agent approval rules default to `tier: "low"`.
+
+```ts
+const pending = await norilu.approvals.list({ space: "org_acme", tier: "high" });
+const approval = pending.data[0];
+await norilu.runs.resume(approval.thread_id, {
+  space: "org_acme",
+  turnId: approval.turn_id,
+  decisions: approval.approvals.map((call) => ({ callId: call.call_id, approve: true })),
+  actor: { id: "cfo_1", role: "space_admin" },
+  note: "Reviewed by finance",
+});
+```
+
+`approvals.list({ space, tier?, user?, signal? })` requires `approvals:write`.
+`runs.resume()` and `runs.streamResume()` accept `actor` and `note`, which are saved as
+`resolved_by` on the decision input/result. Pass the requester’s `user` from the queue when resolving their thread.

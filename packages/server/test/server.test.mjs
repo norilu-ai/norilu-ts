@@ -416,3 +416,64 @@ test("connectLinks.create and connectLinks.revoke validate IDs and match the wir
     body: undefined,
   });
 });
+
+test("scoped token creation, queue filtering, and both resume modes carry authority and audit fields", async () => {
+  const calls = [];
+  const actor = { id: "cfo_1", role: "space_admin", email: "cfo@acme.com" };
+  const norilu = new Norilu({
+    apiKey: API_KEY,
+    baseUrl: "https://api.example.test",
+    fetch: async (url, init) => {
+      calls.push({ url: String(url), body: init.body ? JSON.parse(init.body) : null });
+      if (String(url).endsWith("/tokens"))
+        return Response.json({
+          token: "nrl_bt_test",
+          token_id: "bt_test",
+          expires_at: "2026-11-26T12:00:00Z",
+          scope: {},
+        });
+      if (String(url).includes("/approvals?")) return Response.json({ data: [] });
+      if (init.headers.get("accept") === "text/event-stream") return sseResponse([]);
+      return Response.json({ status: "completed", resolved_by: { actor, note: "Reviewed" } });
+    },
+  });
+  await norilu.tokens.create({
+    space: "org_a",
+    user: "cfo_1",
+    agent: "def_billing",
+    permissions: ["approve"],
+    approvalTiers: ["low", "high"],
+    approvalTools: ["payments.refund"],
+    actor,
+  });
+  assert.deepEqual(calls[0].body.approval_tiers, ["low", "high"]);
+  assert.deepEqual(calls[0].body.approval_tools, ["payments.refund"]);
+  assert.deepEqual(calls[0].body.actor, actor);
+  assert.deepEqual(
+    await norilu.approvals.list({ space: "org_a", tier: "finance high", user: "requester" }),
+    { data: [] },
+  );
+  const query = new URL(calls[1].url).searchParams;
+  assert.deepEqual(Object.fromEntries(query), {
+    space: "org_a",
+    tier: "finance high",
+    user: "requester",
+  });
+  const options = {
+    space: "org_a",
+    turnId: "turn_1",
+    decisions: [{ callId: "call_1", approve: true }],
+    actor,
+    note: "Reviewed",
+  };
+  const result = await norilu.runs.resume(THREAD_ID, options);
+  assert.deepEqual(result.resolved_by, { actor, note: "Reviewed" });
+  for await (const _event of await norilu.runs.streamResume(THREAD_ID, options)) {
+    /* empty SSE fixture */
+  }
+  for (const call of calls.slice(2)) {
+    assert.deepEqual(call.body.actor, actor);
+    assert.equal(call.body.note, "Reviewed");
+    assert.deepEqual(call.body.decisions, [{ call_id: "call_1", approve: true }]);
+  }
+});

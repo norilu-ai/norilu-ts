@@ -23,6 +23,89 @@
       }
     },
     "schemas": {
+      "PendingApprovalQueue": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "thread_id": {
+                  "type": "string"
+                },
+                "turn_id": {
+                  "type": "string"
+                },
+                "space": {
+                  "type": "string"
+                },
+                "user": {
+                  "anyOf": [
+                    {
+                      "type": "string"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "agent_id": {
+                  "type": "string"
+                },
+                "created_at": {
+                  "type": "number"
+                },
+                "approvals": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "call_id": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      },
+                      "arguments": {
+                        "anyOf": [
+                          {
+                            "type": "string"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
+                      "tier": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 128
+                      },
+                      "can_approve": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": ["call_id", "name", "arguments", "tier", "can_approve"]
+                  }
+                }
+              },
+              "required": [
+                "thread_id",
+                "turn_id",
+                "space",
+                "user",
+                "agent_id",
+                "created_at",
+                "approvals"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": ["data"],
+        "additionalProperties": false
+      },
       "EmbedOperationReceipt": {
         "type": "object",
         "properties": {
@@ -621,6 +704,40 @@
                             "required": ["call_id", "approve"],
                             "additionalProperties": false
                           }
+                        },
+                        "resolved_by": {
+                          "type": "object",
+                          "properties": {
+                            "actor": {
+                              "type": "object",
+                              "properties": {
+                                "id": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 128
+                                },
+                                "role": {
+                                  "type": "string",
+                                  "minLength": 1,
+                                  "maxLength": 128
+                                },
+                                "email": {
+                                  "type": "string",
+                                  "maxLength": 320,
+                                  "format": "email"
+                                }
+                              },
+                              "required": ["id"],
+                              "additionalProperties": false
+                            },
+                            "note": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 4000
+                            }
+                          },
+                          "required": ["actor"],
+                          "additionalProperties": false
                         }
                       },
                       "required": ["type", "decisions"],
@@ -926,10 +1043,52 @@
                       "type": "null"
                     }
                   ]
+                },
+                "tier": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 128
+                },
+                "can_approve": {
+                  "type": "boolean"
                 }
               },
-              "required": ["call_id", "name", "arguments"]
+              "required": ["call_id", "name", "arguments", "tier", "can_approve"]
             }
+          },
+          "resolved_by": {
+            "type": "object",
+            "properties": {
+              "actor": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "role": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 128
+                  },
+                  "email": {
+                    "type": "string",
+                    "maxLength": 320,
+                    "format": "email"
+                  }
+                },
+                "required": ["id"],
+                "additionalProperties": false
+              },
+              "note": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 4000
+              }
+            },
+            "required": ["actor"],
+            "additionalProperties": false
           },
           "usage": {
             "anyOf": [
@@ -1512,6 +1671,11 @@
       "EmbedDecision": {
         "type": "object",
         "properties": {
+          "note": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000
+          },
           "turn_id": {
             "type": "string",
             "minLength": 1,
@@ -1622,6 +1786,133 @@
   },
   "openapi": "3.2.1",
   "paths": {
+    "/api/embed/v1/approvals": {
+      "get": {
+        "operationId": "listApprovals",
+        "summary": "List authorized pending approvals across the token customer space",
+        "parameters": [
+          {
+            "name": "tier",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            },
+            "allowEmptyValue": true,
+            "allowReserved": true
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PendingApprovalQueue"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "browserToken": []
+          }
+        ],
+        "x-norilu-audience": "browser"
+      }
+    },
     "/api/embed/v1/threads": {
       "post": {
         "operationId": "createThread",

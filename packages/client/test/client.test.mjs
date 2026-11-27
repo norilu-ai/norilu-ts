@@ -849,3 +849,49 @@ test("unknown external write remains blocked after a terminal failure and a save
   await assert.rejects(thread.send("Pay again after refresh"), /refresh/);
   assert.equal(posts, 1);
 });
+
+test("approval queue lists same-space action metadata and resolves with a note and stable retry key", async (t) => {
+  const pending = {
+    thread_id: summary.id,
+    turn_id: "turn_pending",
+    space: summary.space,
+    user: "consultant_1",
+    agent_id: agentId,
+    created_at: 1,
+    approvals: [
+      {
+        call_id: "call_high",
+        name: "payments.refund",
+        arguments: '{"amount":100}',
+        tier: "high",
+        can_approve: true,
+      },
+    ],
+  };
+  const f = await fixture(t, (request, response) => {
+    if (request.path.startsWith("/approvals")) return json(response, { data: [pending] });
+    return json(
+      response,
+      result({ resolved_by: { actor: { id: "cfo_1" }, note: request.body.note } }),
+    );
+  });
+  const client = createNoriluClient({ baseUrl: f.baseUrl, getToken: async () => "nrl_bt_scoped" });
+  t.after(() => client.dispose());
+  const page = await client.approvals.list({ tier: "finance high" });
+  assert.deepEqual(page.data, [pending]);
+  const resolved = await client.approvals.resolve(
+    summary.id,
+    pending.turn_id,
+    [{ call_id: "call_high", approve: true }],
+    { note: "Reviewed", idempotencyKey: "review-key-001" },
+  );
+  assert.equal(resolved.resolved_by.note, "Reviewed");
+  assert.equal(f.requests[0].path, "/approvals?tier=finance%20high");
+  assert.deepEqual(f.requests[1].body, {
+    turn_id: "turn_pending",
+    decisions: [{ call_id: "call_high", approve: true }],
+    stream: false,
+    idempotency_key: "review-key-001",
+    note: "Reviewed",
+  });
+});

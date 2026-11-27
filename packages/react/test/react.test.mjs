@@ -3,7 +3,14 @@ import { createRequire } from "node:module";
 import { test } from "node:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { AgentThread, NoriluClientError, NoriluProvider } from "../dist/esm/index.js";
+import {
+  AgentThread,
+  ApprovalCard,
+  ApprovalQueue,
+  usePendingApprovals,
+  NoriluClientError,
+  NoriluProvider,
+} from "../dist/esm/index.js";
 
 const require = createRequire(import.meta.url);
 
@@ -178,4 +185,67 @@ test('NoriluProvider supports theme="space" with initialSpaceTheme for zero-FOUC
 
   assert.match(html, /--norilu-accent:#0f766e/);
   assert.match(html, /--norilu-radius-lg:18px/);
+});
+
+test("blocked approvals show a non-interactive reviewer status, including mixed-authority batches", () => {
+  const calls = [
+    {
+      call_id: "call_high",
+      name: "payments.refund",
+      arguments: null,
+      tier: "high",
+      can_approve: false,
+    },
+  ];
+  for (const canApprove of [false, true]) {
+    const html = renderToStaticMarkup(
+      createElement(ApprovalCard, {
+        turnId: "turn_1",
+        calls,
+        canApprove,
+        busy: false,
+        onApproveAll: async () => {
+          throw new Error("must not be called");
+        },
+        onDenyAll: async () => {
+          throw new Error("must not be called");
+        },
+      }),
+    );
+    assert.match(html, /Requires approval from an authorized reviewer/);
+    assert.match(html, /high tier/);
+    assert.doesNotMatch(html, /<button/);
+    assert.doesNotMatch(html, /<pre/);
+  }
+});
+
+test("ApprovalQueue and headless hook render a themed, unbranded loading state during SSR", () => {
+  let state;
+  function Headless() {
+    state = usePendingApprovals({ tier: "high" });
+    return null;
+  }
+  const html = renderToStaticMarkup(
+    createElement(
+      NoriluProvider,
+      {
+        getToken,
+        theme: { colors: { accent: "#2563eb" } },
+      },
+      createElement(ApprovalQueue, { tier: "high" }),
+      createElement(Headless),
+    ),
+  );
+  assert.match(html, /aria-label="Pending approvals"/);
+  assert.match(html, /aria-busy="true"/);
+  assert.match(html, /Loading approvals/);
+  assert.match(html, /--norilu-accent:#2563eb/);
+  assert.doesNotMatch(html, /Powered by|>Approve<|>Deny</);
+  assert.equal(state.loading, true);
+  assert.deepEqual(state.approvals, []);
+  assert.equal(typeof state.refresh, "function");
+  assert.equal(typeof state.resolve, "function");
+  const cjs = require("../dist/cjs/index.js");
+  assert.equal(typeof cjs.ApprovalQueue, "function");
+  assert.equal(typeof cjs.usePendingApprovals, "function");
 });
