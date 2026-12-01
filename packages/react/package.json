@@ -54,7 +54,11 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/Etolith/norilu-ts.git",
+    "url": "git+https://github.com/norilu/norilu-ts.git",
     "directory": "packages/react"
+  },
+  "homepage": "https://github.com/norilu/norilu-ts/tree/main/packages/react#readme",
+  "bugs": {
+    "url": "https://github.com/norilu/norilu-ts/issues"
   }
 }
