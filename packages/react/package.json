@@ -1,6 +1,6 @@
 {
   "name": "@norilu/react",
-  "version": "0.2.0-preview.0",
+  "version": "0.1.0",
   "type": "module",
   "description": "React components and headless hooks for embedded Norilu agents",
   "files": [
@@ -28,13 +28,14 @@
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && node --test test/*.test.mjs",
-    "check": "npm run format:check && npm run typecheck && npm test"
+    "check": "npm run format:check && npm run typecheck && npm test",
+    "prepack": "npm run build"
   },
   "peerDependencies": {
     "react": ">=18.0.0"
   },
   "dependencies": {
-    "@norilu/client": "0.2.0-preview.0"
+    "@norilu/client": "0.1.0"
   },
   "devDependencies": {
     "@types/node": "24.10.1",
@@ -46,5 +47,18 @@
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "typescript": "5.9.3"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/norilu-ai/norilu-ts.git",
+    "directory": "packages/react"
+  },
+  "homepage": "https://github.com/norilu-ai/norilu-ts/tree/main/packages/react#readme",
+  "bugs": {
+    "url": "https://github.com/norilu-ai/norilu-ts/issues"
   }
 }

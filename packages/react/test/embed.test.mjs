@@ -66,7 +66,7 @@ test("standalone bundle mounts without host React, maps merged themes onto :host
     });
   });
   assert.equal(window.React, undefined);
-  assert.match(window.Norilu.version, /^0\.2\./);
+  assert.equal(window.Norilu.version, "0.1.0");
   mount({
     baseUrl: "https://app.norilu.test",
     theme: { colors: { accent: "#2563eb" }, radius: { md: 12 } },

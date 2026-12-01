@@ -1,10 +1,13 @@
 {
   "name": "norilu-ts",
   "private": true,
-  "workspaces": ["packages/*"],
+  "workspaces": [
+    "packages/*"
+  ],
   "scripts": {
     "build": "npm run build -w @norilu/client && npm run build -w @norilu/server && npm run build -w @norilu/react",
     "check": "npm run check -w @norilu/client && npm run check -w @norilu/server && npm run check -w @norilu/react",
-    "pack:check": "npm pack --dry-run -w @norilu/client && npm pack --dry-run -w @norilu/server && npm pack --dry-run -w @norilu/react"
+    "pack:check": "node scripts/check-packages.mjs",
+    "format": "oxfmt ."
   }
 }
