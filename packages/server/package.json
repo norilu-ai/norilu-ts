@@ -1,6 +1,6 @@
 {
   "name": "@norilu/server",
-  "version": "0.2.0-preview.0",
+  "version": "0.1.0",
   "type": "module",
   "description": "TypeScript server SDK for Norilu agent runs, threads, approvals, and scoped browser tokens",
   "files": [
@@ -24,7 +24,8 @@
     "build": "node scripts/build.mjs",
     "typecheck": "tsc --noEmit",
     "test": "npm run build && node --test test/*.test.mjs",
-    "check": "npm run format:check && npm run typecheck && npm test"
+    "check": "npm run format:check && npm run typecheck && npm test",
+    "prepack": "npm run build"
   },
   "dependencies": {
     "eventsource-parser": "3.1.1"
@@ -33,5 +34,14 @@
     "@types/node": "24.10.1",
     "oxfmt": "0.71.0",
     "typescript": "5.9.3"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Etolith/norilu-ts.git",
+    "directory": "packages/server"
   }
 }

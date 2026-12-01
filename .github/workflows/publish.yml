@@ -1,0 +1,52 @@
+name: Publish SDKs
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: npm-publish
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: Validate release identity
+        env:
+          RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { readFileSync } from 'node:fs';
+          const versions = ['client', 'server', 'react'].map(name => JSON.parse(readFileSync(`packages/${name}/package.json`)).version);
+          assert.ok(versions.every(version => version === versions[0]));
+          if (process.env.RELEASE_TAG) assert.equal(process.env.RELEASE_TAG, `v${versions[0]}`);
+          JS
+      - run: npm ci --no-audit --no-fund
+      - run: npm run check
+      - run: npm run pack:check
+      - name: Publish client, server and React packages
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          npm publish --workspace @norilu/client --access public --provenance
+          npm publish --workspace @norilu/server --access public --provenance
+          npm publish --workspace @norilu/react --access public --provenance
+      - name: Verify unauthenticated registry installation
+        run: |
+          npm view @norilu/client version
+          npm view @norilu/server version
+          npm view @norilu/react version
+          consumer="$(mktemp -d)"
+          npm install --prefix "$consumer" --no-audit --no-fund @norilu/client @norilu/server @norilu/react

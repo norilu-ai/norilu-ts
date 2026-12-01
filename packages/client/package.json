@@ -1,6 +1,6 @@
 {
   "name": "@norilu/client",
-  "version": "0.2.0-preview.0",
+  "version": "0.1.0",
   "type": "module",
   "description": "DOM-free token-authenticated Norilu thread client",
   "files": [
@@ -29,7 +29,8 @@
     "test": "npm run build && node --test test/*.test.mjs",
     "check": "npm run format:check && npm run check:contract && npm run typecheck && npm test",
     "generate:contract": "node scripts/generate-contract.mjs",
-    "check:contract": "node scripts/generate-contract.mjs --check"
+    "check:contract": "node scripts/generate-contract.mjs --check",
+    "prepack": "npm run build"
   },
   "dependencies": {
     "eventsource-parser": "3.1.1"
@@ -40,5 +41,14 @@
     "openapi-typescript": "7.13.0",
     "oxfmt": "0.71.0",
     "typescript": "5.9.3"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Etolith/norilu-ts.git",
+    "directory": "packages/client"
   }
 }
