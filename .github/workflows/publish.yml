@@ -3,6 +3,11 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      verify_only:
+        description: Verify already-published packages without publishing again
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -37,6 +42,7 @@ jobs:
       - run: npm run check
       - run: npm run pack:check
       - name: Publish client, server and React packages
+        if: ${{ !inputs.verify_only }}
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
@@ -49,8 +55,26 @@ jobs:
           NODE_AUTH_TOKEN: ""
         run: |
           release_version="$(node -p "require('./packages/client/package.json').version")"
-          for package in client server react; do
-            test "$(npm view "@norilu/$package" version)" = "$release_version"
-          done
           consumer="$(mktemp -d)"
-          npm install --prefix "$consumer" --no-audit --no-fund @norilu/client @norilu/server @norilu/react
+          trap 'rm -rf "$consumer"' EXIT
+          verify_registry() {
+            for package in client server react; do
+              published_version="$(npm view "@norilu/$package" version)" || return 1
+              test "$published_version" = "$release_version" || return 1
+            done
+            npm install --prefix "$consumer" --no-audit --no-fund \
+              "@norilu/client@$release_version" \
+              "@norilu/server@$release_version" \
+              "@norilu/react@$release_version"
+          }
+          for attempt in $(seq 1 30); do
+            if verify_registry; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 30 ]; then
+              echo "Registry publication is not available yet; retrying in 10 seconds ($attempt/30)."
+              sleep 10
+            fi
+          done
+          echo "Unauthenticated registry verification did not pass within 30 attempts." >&2
+          exit 1
