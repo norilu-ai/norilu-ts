@@ -44,9 +44,13 @@ jobs:
           npm publish --workspace @norilu/server --access public --provenance
           npm publish --workspace @norilu/react --access public --provenance
       - name: Verify unauthenticated registry installation
+        env:
+          NPM_CONFIG_USERCONFIG: /dev/null
+          NODE_AUTH_TOKEN: ""
         run: |
-          npm view @norilu/client version
-          npm view @norilu/server version
-          npm view @norilu/react version
+          release_version="$(node -p "require('./packages/client/package.json').version")"
+          for package in client server react; do
+            test "$(npm view "@norilu/$package" version)" = "$release_version"
+          done
           consumer="$(mktemp -d)"
           npm install --prefix "$consumer" --no-audit --no-fund @norilu/client @norilu/server @norilu/react
