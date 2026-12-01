@@ -32,6 +32,6 @@ For the first publication, provide a scoped npm publishing credential as the
 repository secret `NPM_TOKEN`, or publish from an authenticated maintainer session.
 No npm credential is committed. Subsequent releases can use
 [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) configured for
-`norilu/norilu-ts` and `publish.yml`; the workflow requests the required OIDC
+`norilu-ai/norilu-ts` and `publish.yml`; the workflow requests the required OIDC
 permission. Node 24 supplies the supported npm version. Repository metadata is
 included in each package for provenance.
