@@ -1,6 +1,6 @@
 # @norilu/client
 
-A headless, DOM-free client for Norilu's direct `/api/embed/v1` browser API. The source of truth lives in `Etolith/norilu/product/sdks/client`; this package replaces the old same-origin chat adapter preview.
+A headless, DOM-free client for Norilu's direct `/api/embed/v1` browser API. Published from [`norilu-ai/norilu-ts`](https://github.com/norilu-ai/norilu-ts).
 
 ```ts
 import { createNoriluClient } from "@norilu/client";
