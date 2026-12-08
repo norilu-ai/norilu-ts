@@ -26,7 +26,6 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 24
-          registry-url: https://registry.npmjs.org
       - name: Validate release identity
         env:
           RELEASE_TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
@@ -43,9 +42,8 @@ jobs:
       - run: npm run pack:check
       - name: Publish client, server and React packages
         if: ${{ !inputs.verify_only }}
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
+          npm --version
           npm publish --workspace @norilu/client --access public --provenance
           npm publish --workspace @norilu/server --access public --provenance
           npm publish --workspace @norilu/react --access public --provenance
