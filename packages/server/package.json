@@ -1,6 +1,6 @@
 {
   "name": "@norilu/server",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "TypeScript server SDK for Norilu agent runs, threads, approvals, and scoped browser tokens",
   "files": [

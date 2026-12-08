@@ -146,6 +146,9 @@ test("AgentThread supports custom slot components and CJS entrypoint", () => {
     "ThreadList",
     "useThreads",
     "AgentDrawer",
+    "useSpaceAgents",
+    "AgentBuilder",
+    "AgentWorkspace",
   ])
     assert.equal(typeof cjs[name], "function", `${name} must be available to CommonJS consumers`);
 
@@ -263,7 +266,6 @@ test("ApprovalQueue and headless hook render a themed, unbranded loading state d
 // DOM interaction tests exercise the real client transport, not mocked hook results.
 const { JSDOM } = await import("jsdom");
 const { act } = await import("react");
-const { createRoot } = await import("react-dom/client");
 const {
   ToolStep,
   ArtifactCard,
@@ -272,6 +274,9 @@ const {
   ThreadList,
   useThreads,
   AgentDrawer,
+  useSpaceAgents,
+  AgentBuilder,
+  AgentWorkspace,
 } = await import("../dist/esm/index.js");
 const { summary, snapshot, artifact, result } = await import("../../client/test/fixture.mjs");
 const dom = new JSDOM("<!doctype html><html><head></head><body></body></html>", {
@@ -281,6 +286,7 @@ globalThis.window = dom.window;
 globalThis.document = dom.window.document;
 globalThis.HTMLElement = dom.window.HTMLElement;
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const { createRoot } = await import("react-dom/client");
 
 async function renderDom(t, children, props = {}) {
   const container = document.createElement("div");
@@ -647,4 +653,512 @@ test("ThreadList keeps the selected thread when deletion fails", async (t) => {
   assert.ok(container.querySelector('[aria-current="true"]'));
   assert.equal(container.querySelector('[role="alert"]').textContent, "Try deleting again");
   assert.equal(button(container, "Delete").disabled, false);
+});
+
+const operatorAgent = {
+  id: "def_operator",
+  name: "Operator assistant",
+  instructions: "Help customers.",
+  scope: "workspace",
+  version: 1,
+  tools: [],
+  approvalRequiredTools: [],
+};
+const spaceAgent = {
+  ...operatorAgent,
+  id: "def_customer",
+  name: "Customer assistant",
+  scope: "space",
+};
+const agentInput = {
+  name: "Records helper",
+  description: "Find customer records",
+  instructions: "Find records and ask before sending.",
+  tools: ["records.read"],
+  approvalRequiredTools: ["records.read"],
+};
+const createdAgent = { ...agentInput, id: "def_created", version: 1, scope: "space" };
+
+async function fill(element, value) {
+  assert.ok(element, "Expected a form field");
+  await act(async () => {
+    const prototype =
+      element.tagName === "TEXTAREA"
+        ? window.HTMLTextAreaElement.prototype
+        : window.HTMLInputElement.prototype;
+    Object.getOwnPropertyDescriptor(prototype, "value").set.call(element, value);
+    element.dispatchEvent(new window.Event("input", { bubbles: true }));
+  });
+}
+async function submit(form) {
+  await act(async () =>
+    form.dispatchEvent(new window.Event("submit", { bubbles: true, cancelable: true })),
+  );
+}
+
+test("useSpaceAgents shares successful CRUD results and preserves state and API errors on rejected mutations", async (t) => {
+  let hook;
+  let observer;
+  let failure;
+  const requests = [];
+  function Probe() {
+    hook = useSpaceAgents();
+    return null;
+  }
+  function Observer() {
+    observer = useSpaceAgents();
+    return null;
+  }
+  await renderDom(
+    t,
+    [createElement(Probe, { key: "hook" }), createElement(Observer, { key: "observer" })],
+    {
+      getToken,
+      transport: async (url, init) => {
+        requests.push({ url, ...init });
+        assert.equal(init.headers.get("authorization"), "Bearer nrl_bt_test_scoped_token");
+        if (failure) return Response.json({ error: failure.error }, { status: failure.status });
+        if (init.method === "POST") return Response.json(createdAgent, { status: 201 });
+        if (init.method === "PATCH")
+          return Response.json({ ...spaceAgent, ...JSON.parse(init.body), version: 2 });
+        if (init.method === "DELETE") return new Response(null, { status: 204 });
+        return Response.json({ data: [operatorAgent, spaceAgent] });
+      },
+    },
+  );
+  assert.deepEqual(hook.agents, [operatorAgent, spaceAgent]);
+  assert.equal(requests.length, 1, "Consumers share one initial load");
+  await act(async () => assert.deepEqual(await hook.create(agentInput), createdAgent));
+  assert.deepEqual(observer.agents, [operatorAgent, spaceAgent, createdAgent]);
+  await act(async () => hook.update(spaceAgent.id, { instructions: "Updated instructions" }));
+  assert.equal(hook.agents[1].instructions, "Updated instructions");
+  assert.equal(observer.agents[1].version, 2);
+  const before = hook.agents;
+  for (const [status, code, message, operation] of [
+    [403, "permission_denied", "Build permission required", () => hook.create(agentInput)],
+    [409, "agent_limit_reached", "Agent quota reached", () => hook.create(agentInput)],
+    [
+      400,
+      "secret_detected",
+      "Remove the secret from instructions",
+      () => hook.update(spaceAgent.id, { instructions: "secret" }),
+    ],
+    [403, "permission_denied", "Cannot delete this agent", () => hook.remove(spaceAgent.id)],
+  ]) {
+    failure = { status, error: { code, message } };
+    await act(async () =>
+      assert.rejects(operation, (error) => error.status === status && error.code === code),
+    );
+    assert.equal(hook.error.message, message);
+    assert.equal(hook.agents, before);
+    assert.equal(hook.saving, false);
+  }
+  failure = undefined;
+  await act(async () => hook.remove(spaceAgent.id));
+  assert.deepEqual(observer.agents, [operatorAgent, createdAgent]);
+  assert.equal(hook.error, null);
+  assert.ok(
+    requests.some(
+      ({ url, method }) => url.endsWith("/agents/" + spaceAgent.id) && method === "DELETE",
+    ),
+  );
+});
+
+test("useSpaceAgents prevents stale refreshes from undoing a save and discards reads and writes across scopes", async (t) => {
+  let hook;
+  let finishList;
+  let finishSave;
+  let holdList = false;
+  let holdSave = false;
+  function Probe() {
+    hook = useSpaceAgents();
+    return null;
+  }
+  const transport = async (url, init) => {
+    if (init.headers.get("authorization").endsWith("new"))
+      return Response.json({ data: [spaceAgent] });
+    if (init.method === "POST") {
+      if (holdSave)
+        return new Promise((resolve) => {
+          finishSave = resolve;
+        });
+      return Response.json(createdAgent);
+    }
+    if (holdList)
+      return new Promise((resolve) => {
+        finishList = resolve;
+      });
+    return Response.json({ data: [operatorAgent] });
+  };
+  const view = await renderDom(t, createElement(Probe), { getToken, scopeKey: "old", transport });
+  holdList = true;
+  let refresh;
+  await act(async () => {
+    refresh = hook.refresh();
+  });
+  assert.equal(hook.loading, true);
+  await act(async () => hook.create(agentInput));
+  await act(async () => {
+    finishList(Response.json({ data: [operatorAgent] }));
+    await refresh;
+  });
+  assert.deepEqual(hook.agents, [operatorAgent, createdAgent]);
+  holdSave = true;
+  let mutation;
+  await act(async () => {
+    mutation = hook.create(agentInput).catch((error) => error);
+  });
+  const old = hook;
+  assert.equal(hook.saving, true);
+  await view.render({ getToken: async () => "nrl_bt_new", scopeKey: "new", transport });
+  assert.deepEqual(hook.agents, [spaceAgent]);
+  assert.equal(hook.saving, false);
+  await act(async () => {
+    finishSave(Response.json(createdAgent));
+    await mutation;
+  });
+  assert.equal((await mutation).name, "AbortError");
+  await assert.rejects(() => old.remove(spaceAgent.id), /no longer active/);
+  assert.deepEqual(hook.agents, [spaceAgent]);
+  assert.equal(hook.error, null);
+  holdList = true;
+  await view.render({ getToken, scopeKey: "pending", transport });
+  assert.deepEqual(hook.agents, []);
+  assert.equal(hook.loading, true);
+  await view.render({ getToken: async () => "nrl_bt_new", scopeKey: "last", transport });
+  await act(async () => finishList(Response.json({ data: [operatorAgent] })));
+  assert.deepEqual(hook.agents, [spaceAgent]);
+});
+
+test("AgentWorkspace creates and immediately selects an agent for a real conversation, then edits and deletes it", async (t) => {
+  const requests = [];
+  const view = await renderDom(
+    t,
+    createElement(AgentWorkspace, {
+      allowCreate: true,
+      defaultAgentId: spaceAgent.id,
+      allowFeedback: true,
+      availableTools: [{ name: "records.read", label: "Read records" }],
+    }),
+    {
+      getToken,
+      transport: async (url, init) => {
+        requests.push({ url, ...init });
+        if (url.endsWith("/agents") && init.method === "POST") {
+          assert.deepEqual(JSON.parse(init.body), agentInput);
+          return Response.json(createdAgent, { status: 201 });
+        }
+        if (init.method === "PATCH")
+          return Response.json({ ...createdAgent, ...JSON.parse(init.body), version: 2 });
+        if (init.method === "DELETE") return new Response(null, { status: 204 });
+        if (url.endsWith("/threads"))
+          return Response.json(snapshot([], "idle", { agent_id: createdAgent.id }));
+        if (url.endsWith("/messages"))
+          return new Response(
+            [
+              { type: "turn.started", turn_id: "turn_1", session_id: "sess_private" },
+              { type: "turn.completed", turn: result() },
+            ]
+              .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+              .join(""),
+            { headers: { "content-type": "text/event-stream" } },
+          );
+        return Response.json({ data: [operatorAgent, spaceAgent] });
+      },
+    },
+  );
+  const { container } = view;
+  assert.match(container.querySelector('[aria-current="true"]').textContent, /Customer assistant/);
+  assert.equal(container.querySelector('[aria-label="Edit Operator assistant"]'), null);
+  assert.equal(container.querySelector('[aria-label="Delete Operator assistant"]'), null);
+  assert.ok(container.querySelector('[aria-label="Edit Customer assistant"]'));
+  await click(button(container, "+ New agent"));
+  await fill(container.querySelector('[name="name"]'), agentInput.name);
+  await fill(container.querySelector('[name="description"]'), agentInput.description);
+  await fill(container.querySelector('[name="instructions"]'), agentInput.instructions);
+  assert.equal(container.querySelector('[aria-label="Require approval for Read records"]'), null);
+  await click(container.querySelector('input[type="checkbox"]'));
+  await click(container.querySelector('[aria-label="Require approval for Read records"]'));
+  await submit(container.querySelector("form"));
+  assert.equal(container.querySelector(".nrl-agent-list").children.length, 3);
+  assert.match(container.querySelector('[aria-current="true"]').textContent, /Records helper/);
+  assert.equal(container.querySelector(".nrl-builder"), null);
+  assert.ok(container.querySelector(".nrl-thread"));
+  await fill(container.querySelector('[aria-label="Message"]'), "Find my records");
+  await submit(container.querySelector(".nrl-composer"));
+  assert.equal(
+    JSON.parse(requests.find(({ url }) => url.endsWith("/threads")).body).agent_id,
+    createdAgent.id,
+  );
+  assert.match(container.querySelector(".nrl-messages").textContent, /Saved reply/);
+  assert.ok(button(container, "Report issue"));
+  await click(container.querySelector('[aria-label="Edit Records helper"]'));
+  assert.equal(container.querySelector('[name="name"]').value, agentInput.name);
+  assert.equal(
+    container.querySelector('[aria-label="Require approval for Read records"]').checked,
+    true,
+  );
+  await fill(container.querySelector('[name="name"]'), "Updated helper");
+  await submit(container.querySelector("form"));
+  assert.match(container.querySelector('[aria-current="true"]').textContent, /Updated helper/);
+  await click(container.querySelector('[aria-label="Delete Updated helper"]'));
+  assert.equal(container.querySelector(".nrl-agent-list").children.length, 2);
+  assert.ok(container.querySelector('[aria-current="true"]'));
+});
+
+test("AgentBuilder drafts a goal for review, retries inline errors and creates only on submit", async (t) => {
+  let finish;
+  let saved;
+  let fail = true;
+  const drafts = [];
+  let creates = 0;
+  const { container } = await renderDom(
+    t,
+    createElement(AgentBuilder, {
+      availableTools: [{ name: "records.read", label: "Read records" }],
+      onSaved: (agent) => {
+        saved = agent;
+      },
+    }),
+    {
+      getToken,
+      transport: async (url, init) => {
+        if (!init.method || init.method === "GET") return Response.json({ data: [] });
+        if (url.endsWith("/agents/draft")) {
+          drafts.push(JSON.parse(init.body));
+          if (fail)
+            return Response.json(
+              { error: { code: "draft_failed", message: "Please try again" } },
+              { status: 502 },
+            );
+          return new Promise((resolve) => {
+            finish = resolve;
+          });
+        }
+        creates++;
+        assert.deepEqual(JSON.parse(init.body), agentInput);
+        return Response.json(createdAgent, { status: 201 });
+      },
+    },
+  );
+  assert.equal(button(container, "Draft agent").disabled, true);
+  await fill(
+    container.querySelector('[name="goal"]'),
+    "Find customer records and ask before sending",
+  );
+  await click(button(container, "Draft agent"));
+  assert.equal(container.querySelector('[role="alert"]').textContent, "Please try again");
+  fail = false;
+  await click(button(container, "Draft agent"));
+  assert.equal(button(container, "Drafting…").disabled, true);
+  assert.equal(container.querySelector(".nrl-builder-fields").disabled, true);
+  await submit(container.querySelector("form"));
+  assert.equal(creates, 0);
+  await act(async () => finish(Response.json(agentInput)));
+  assert.equal(container.querySelector('[role="alert"]'), null);
+  for (const field of ["name", "description", "instructions"])
+    assert.equal(container.querySelector(`[name="${field}"]`).value, agentInput[field]);
+  assert.equal(container.querySelector('input[type="checkbox"]').checked, true);
+  assert.equal(
+    container.querySelector('[aria-label="Require approval for Read records"]').checked,
+    true,
+  );
+  assert.equal(drafts[0].goal, "Find customer records and ask before sending");
+  assert.equal(drafts[0].current, undefined);
+  assert.equal(creates, 0);
+  await submit(container.querySelector("form"));
+  assert.equal(creates, 1);
+  assert.deepEqual(saved, createdAgent);
+});
+
+test("AgentBuilder and useSpaceAgents discard an old scope's slow draft", async (t) => {
+  let finish;
+  let hook;
+  function Probe() {
+    hook = useSpaceAgents();
+    return createElement(AgentBuilder);
+  }
+  const transport = async (url) =>
+    url.endsWith("/agents/draft")
+      ? new Promise((resolve) => {
+          finish = resolve;
+        })
+      : Response.json({ data: [] });
+  const { container, render } = await renderDom(t, createElement(Probe), {
+    getToken,
+    scopeKey: "org_a",
+    transport,
+  });
+  await fill(container.querySelector('[name="goal"]'), "Draft for Org A");
+  await click(button(container, "Draft agent"));
+  const oldDraft = finish;
+  await render({ getToken, scopeKey: "org_b", transport });
+  await fill(container.querySelector('[name="name"]'), "Org B unsaved form");
+  await act(async () => oldDraft(Response.json(agentInput)));
+  assert.equal(container.querySelector('[name="name"]').value, "Org B unsaved form");
+  assert.equal(container.querySelector('[name="instructions"]').value, "");
+  assert.equal(container.querySelector('[role="alert"]'), null);
+  let pending;
+  await act(async () => {
+    pending = hook.draft({ goal: "Another draft for Org B" });
+  });
+  // Attach before switching so the expected rejection cannot become unhandled.
+  const rejected = assert.rejects(pending, /no longer active|disposed|aborted/i);
+  await render({ getToken, scopeKey: "org_c", transport });
+  await act(async () => finish(Response.json(agentInput)));
+  await rejected;
+  assert.equal(container.querySelector('[name="name"]').value, "");
+});
+
+test("AgentBuilder keeps the draft on failure, disables submission while saving and preserves tools when editing without a picker", async (t) => {
+  let finish;
+  let saved;
+  const requests = [];
+  const { container } = await renderDom(
+    t,
+    createElement(AgentBuilder, {
+      agent: createdAgent,
+      onSaved: (agent) => {
+        saved = agent;
+      },
+    }),
+    {
+      getToken,
+      transport: async (url, init) => {
+        if (init.method === "GET") return Response.json({ data: [createdAgent] });
+        requests.push(JSON.parse(init.body));
+        return new Promise((resolve) => {
+          finish = resolve;
+        });
+      },
+    },
+  );
+  assert.equal(container.querySelector('input[type="checkbox"]'), null);
+  assert.equal(container.querySelector('[name="name"]').maxLength, 64);
+  assert.equal(container.querySelector('[name="description"]').maxLength, 200);
+  await submit(container.querySelector("form"));
+  assert.equal(container.querySelector("fieldset").disabled, true);
+  assert.equal(container.querySelector("form").getAttribute("aria-busy"), "true");
+  await submit(container.querySelector("form"));
+  assert.equal(requests.length, 1);
+  await act(async () =>
+    finish(
+      Response.json(
+        { error: { code: "tool_forbidden", message: "Read records is not allowed" } },
+        { status: 400 },
+      ),
+    ),
+  );
+  assert.equal(
+    container.querySelector('[role="alert"]').textContent,
+    "Read records is not allowed",
+  );
+  assert.equal(container.querySelector('[name="instructions"]').value, agentInput.instructions);
+  assert.equal(saved, undefined);
+  await submit(container.querySelector("form"));
+  await act(async () => finish(Response.json({ ...createdAgent, version: 2 })));
+  assert.equal(saved.version, 2);
+  assert.deepEqual(requests[1].tools, agentInput.tools);
+  assert.deepEqual(requests[1].approvalRequiredTools, agentInput.approvalRequiredTools);
+  assert.equal(container.querySelector('[role="alert"]'), null);
+});
+
+test("AgentWorkspace resets drafts, selection and conversation on scope switch and retains agents when deletion fails", async (t) => {
+  let failDelete = true;
+  const transport = async (url, init) => {
+    if (init.method === "DELETE")
+      return failDelete
+        ? Response.json(
+            { error: { code: "forbidden", message: "Build permission required" } },
+            { status: 403 },
+          )
+        : new Response(null, { status: 204 });
+    return Response.json({
+      data: init.headers.get("authorization").endsWith("new") ? [] : [operatorAgent, spaceAgent],
+    });
+  };
+  const { container, render } = await renderDom(
+    t,
+    createElement(AgentWorkspace, { allowCreate: true, defaultAgentId: spaceAgent.id }),
+    { getToken, scopeKey: "old", transport },
+  );
+  await click(container.querySelector('[aria-label="Delete Customer assistant"]'));
+  assert.equal(container.querySelector(".nrl-agent-list").children.length, 2);
+  assert.match(container.querySelector('[aria-current="true"]').textContent, /Customer assistant/);
+  assert.match(container.querySelector('[role="alert"]').textContent, /Build permission required/);
+  await click(button(container, "+ New agent"));
+  await fill(container.querySelector('[name="instructions"]'), "Private customer instructions");
+  await render({ getToken: async () => "nrl_bt_new", scopeKey: "new", transport });
+  assert.equal(container.querySelector(".nrl-builder"), null);
+  assert.equal(container.querySelector(".nrl-thread"), null);
+  assert.equal(container.querySelector(".nrl-agent-list").children.length, 0);
+  assert.doesNotMatch(
+    container.textContent,
+    /Customer assistant|Private customer instructions|Build permission required/,
+  );
+  assert.match(container.textContent, /Create an agent/);
+  await render({ getToken, scopeKey: "again", transport });
+  failDelete = false;
+  await click(container.querySelector('[aria-label="Delete Customer assistant"]'));
+  assert.match(container.querySelector('[aria-current="true"]').textContent, /Operator assistant/);
+});
+
+test("AgentWorkspace read-only mode has no management actions and shares its approvals badge with decisions", async (t) => {
+  const pending = {
+    thread_id: summary.id,
+    turn_id: "turn_pending",
+    space: summary.space,
+    user: summary.user,
+    agent_id: summary.agent_id,
+    created_at: 1,
+    approvals: [
+      { call_id: "call_1", name: "send_email", arguments: "{}", tier: "low", can_approve: true },
+    ],
+  };
+  let approvals = [pending];
+  const { container } = await renderDom(t, createElement(AgentWorkspace, { approvals: true }), {
+    getToken,
+    transport: async (url, init) => {
+      if (init.method === "POST") {
+        approvals = [];
+        return Response.json(result());
+      }
+      return Response.json({
+        data: url.endsWith("/agents") ? [operatorAgent, spaceAgent] : approvals,
+      });
+    },
+  });
+  assert.equal(button(container, "+ New agent"), undefined);
+  assert.equal(container.querySelector('[aria-label="Edit Customer assistant"]'), null);
+  assert.equal(container.querySelector('[aria-label="Delete Customer assistant"]'), null);
+  await click(button(container, "Pending approvals (1)"));
+  await click(button(container, "Approve"));
+  assert.ok(button(container, "Pending approvals (0)"));
+  assert.match(container.textContent, /No actions are waiting/);
+});
+
+test("useSpaceAgents reconciles the full list when creation finishes before the initial load", async (t) => {
+  let hook;
+  let finishInitial;
+  let reads = 0;
+  function Probe() {
+    hook = useSpaceAgents();
+    return null;
+  }
+  await renderDom(t, createElement(Probe), {
+    getToken,
+    transport: async (_, init) => {
+      if (init.method === "POST") return Response.json(createdAgent);
+      if (++reads === 1)
+        return new Promise((resolve) => {
+          finishInitial = resolve;
+        });
+      return Response.json({ data: [operatorAgent, createdAgent] });
+    },
+  });
+  assert.equal(hook.loading, true);
+  await act(async () => hook.create(agentInput));
+  await act(async () => finishInitial(Response.json({ data: [operatorAgent] })));
+  assert.deepEqual(hook.agents, [operatorAgent, createdAgent]);
+  assert.equal(hook.loading, false);
 });

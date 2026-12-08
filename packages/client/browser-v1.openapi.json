@@ -23,6 +23,207 @@
       }
     },
     "schemas": {
+      "EmbedAgent": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "instructions": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24000
+          },
+          "tools": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "default": []
+          },
+          "approvalRequiredTools": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "default": []
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^def_[a-zA-Z0-9_-]{1,200}$"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "exclusiveMinimum": 0
+          },
+          "scope": {
+            "enum": ["workspace", "space"],
+            "type": "string"
+          }
+        },
+        "required": ["name", "instructions", "id", "version", "scope"],
+        "additionalProperties": false
+      },
+      "EmbedAgentList": {
+        "type": "object",
+        "properties": {
+          "data": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/EmbedAgent"
+            }
+          }
+        },
+        "required": ["data"],
+        "additionalProperties": false
+      },
+      "EmbedAgentDraftRequest": {
+        "type": "object",
+        "properties": {
+          "goal": {
+            "type": "string",
+            "minLength": 4,
+            "maxLength": 4000
+          },
+          "current": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 64
+              },
+              "description": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 200
+              },
+              "instructions": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 24000
+              },
+              "tools": {
+                "type": "array",
+                "maxItems": 64,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                }
+              },
+              "approvalRequiredTools": {
+                "type": "array",
+                "maxItems": 64,
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 256
+                }
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        "required": ["goal"],
+        "additionalProperties": false
+      },
+      "EmbedAgentInput": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "instructions": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24000
+          },
+          "tools": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "default": []
+          },
+          "approvalRequiredTools": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            },
+            "default": []
+          }
+        },
+        "required": ["name", "instructions"],
+        "additionalProperties": false
+      },
+      "EmbedAgentUpdate": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "description": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "instructions": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24000
+          },
+          "tools": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          },
+          "approvalRequiredTools": {
+            "type": "array",
+            "maxItems": 64,
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256
+            }
+          }
+        },
+        "additionalProperties": false
+      },
       "PendingApprovalQueue": {
         "type": "object",
         "properties": {
@@ -184,6 +385,10 @@
                   },
                   "kind": {
                     "const": "specialist"
+                  },
+                  "runtime": {
+                    "enum": ["mcp", "vault", "sandbox"],
+                    "type": "string"
                   },
                   "response_index": {
                     "type": "integer",
@@ -777,6 +982,10 @@
                       },
                       "kind": {
                         "const": "specialist"
+                      },
+                      "runtime": {
+                        "enum": ["mcp", "vault", "sandbox"],
+                        "type": "string"
                       },
                       "response_index": {
                         "type": "integer",
@@ -1786,6 +1995,631 @@
   },
   "openapi": "3.2.1",
   "paths": {
+    "/api/embed/v1/agents": {
+      "get": {
+        "operationId": "listAgents",
+        "summary": "List accessible agents",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmbedAgentList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "browserToken": []
+          }
+        ],
+        "x-norilu-audience": "browser"
+      },
+      "post": {
+        "operationId": "createAgent",
+        "summary": "Create and explicitly activate a customer agent",
+        "description": "Requires build. Scope and build policy come from the token. Explicit activation does not imply evaluated readiness.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmbedAgentInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmbedAgent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "browserToken": []
+          }
+        ],
+        "x-norilu-audience": "browser"
+      }
+    },
+    "/api/embed/v1/agents/draft": {
+      "post": {
+        "operationId": "draftAgent",
+        "summary": "Draft a customer agent for review",
+        "description": "Requires build. Returns an unpersisted draft constrained by the token's tool policy.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmbedAgentDraftRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmbedAgentInput"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "browserToken": []
+          }
+        ],
+        "x-norilu-audience": "browser"
+      }
+    },
+    "/api/embed/v1/agents/{agentId}": {
+      "patch": {
+        "operationId": "updateAgent",
+        "summary": "Update a customer agent",
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EmbedAgentUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmbedAgent"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "browserToken": []
+          }
+        ],
+        "x-norilu-audience": "browser"
+      },
+      "delete": {
+        "operationId": "deleteAgent",
+        "summary": "Delete a customer agent",
+        "parameters": [
+          {
+            "name": "agentId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "not": {}
+                    },
+                    {
+                      "not": {}
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The client request, authority or runtime is unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentApiError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "browserToken": []
+          }
+        ],
+        "x-norilu-audience": "browser"
+      }
+    },
     "/api/embed/v1/approvals": {
       "get": {
         "operationId": "listApprovals",
@@ -1917,7 +2751,7 @@
       "post": {
         "operationId": "createThread",
         "summary": "Create a private thread",
-        "description": "Space, user and agent come exclusively from the scoped token. Requires run.",
+        "description": "Space and user come from the token. Choose an accessible agent_id, or use the token-bound agent. Requires run.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1925,6 +2759,10 @@
               "schema": {
                 "type": "object",
                 "properties": {
+                  "agent_id": {
+                    "type": "string",
+                    "pattern": "^def_[a-zA-Z0-9_-]{1,200}$"
+                  },
                   "idempotency_key": {
                     "type": "string",
                     "minLength": 8,

@@ -1,6 +1,6 @@
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
-export type EmbedPermission = "run" | "approve" | "upload" | "feedback";
+export type EmbedPermission = "run" | "approve" | "upload" | "feedback" | "build";
 
 export interface ThreadScope {
   /** External tenant / organization ID or a Norilu customer space ID (`cs_...`). */
@@ -207,12 +207,16 @@ export interface ListThreadsOptions extends ThreadScope {
   signal?: AbortSignal;
 }
 
-export interface CreateTokenOptions {
+export interface BuildPolicy {
+  /** Positive integer, at most 50. Defaults to 10 on the server. */
+  maxAgents?: number;
+  /** Omitted allows catalog tools; [] allows no tools. */
+  allowedTools?: string[];
+}
+interface TokenOptions {
   space: string;
   user: string;
-  /** Agent ID (`def_...`). */
-  agent: string;
-  permissions?: EmbedPermission[];
+  buildPolicy?: BuildPolicy;
   /** Omitted grants every tier with approve permission. An empty array grants none. */
   approvalTiers?: string[];
   /** Optional allowlist of catalog or runtime tool names. */
@@ -227,6 +231,19 @@ export interface CreateTokenOptions {
   signal?: AbortSignal;
 }
 
+type BuildPermissions =
+  | ["build", ...EmbedPermission[]]
+  | [EmbedPermission, "build", ...EmbedPermission[]]
+  | [EmbedPermission, EmbedPermission, "build", ...EmbedPermission[]]
+  | [EmbedPermission, EmbedPermission, EmbedPermission, "build", ...EmbedPermission[]]
+  | [EmbedPermission, EmbedPermission, EmbedPermission, EmbedPermission, "build"];
+/** An agent is optional only when build permission is explicitly granted. */
+export type CreateTokenOptions = TokenOptions &
+  (
+    | { agent: string; permissions?: EmbedPermission[] }
+    | { agent?: string; permissions: BuildPermissions }
+  );
+
 export interface ScopedToken {
   token: string;
   tokenId: string;
@@ -236,7 +253,8 @@ export interface ScopedToken {
   scope: {
     space: string;
     user: string;
-    agent_id: string;
+    agent_id: string | null;
+    build_policy?: BuildPolicy;
     permissions: EmbedPermission[];
     approval_tiers?: string[];
     approval_tools?: string[];

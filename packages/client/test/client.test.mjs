@@ -37,7 +37,8 @@ test("direct HTTP: create, canonical fragmented SSE, exact mixed approvals and s
   const { baseUrl, requests } = await fixture(t, async (req, res) => {
     assert.equal(req.headers.authorization, "Bearer " + token);
     if (req.path === "/threads") {
-      assert.deepEqual(Object.keys(req.body), ["idempotency_key"]);
+      assert.deepEqual(Object.keys(req.body), ["agent_id", "idempotency_key"]);
+      assert.equal(req.body.agent_id, agentId);
       return json(res, snapshot(), 201);
     }
     if (req.path.endsWith("/messages")) {
@@ -894,4 +895,84 @@ test("approval queue lists same-space action metadata and resolves with a note a
     idempotency_key: "review-key-001",
     note: "Reviewed",
   });
+});
+
+test("agents CRUD sends exact definitions and selects the created agent for a thread", async (t) => {
+  const input = {
+    name: "Customer helper",
+    instructions: "Help with records",
+    tools: ["records.read"],
+    approvalRequiredTools: ["records.read"],
+  };
+  const agent = { ...input, id: agentId, version: 1, scope: "space" };
+  const f = await fixture(t, async (req, res) => {
+    if (req.path === "/agents" && req.method === "GET") return json(res, { data: [agent] });
+    if (req.path === "/agents" && req.method === "POST") {
+      assert.deepEqual(req.body, input);
+      return json(res, agent, 201);
+    }
+    if (req.path === "/agents/" + agentId && req.method === "PATCH") {
+      assert.deepEqual(req.body, { instructions: "Updated instructions" });
+      return json(res, { ...agent, instructions: req.body.instructions, version: 2 });
+    }
+    if (req.path === "/threads") {
+      assert.equal(req.body.agent_id, agentId);
+      return json(res, snapshot(), 201);
+    }
+    assert.equal(req.path, "/agents/" + agentId);
+    assert.equal(req.method, "DELETE");
+    res.writeHead(204).end();
+  });
+  const client = createNoriluClient(options(f.baseUrl));
+  t.after(() => client.dispose());
+  assert.deepEqual(await client.agents.create(input), agent);
+  assert.deepEqual(await client.agents.list(), { data: [agent] });
+  assert.equal(
+    (await client.agents.update(agentId, { instructions: "Updated instructions" })).version,
+    2,
+  );
+  assert.equal((await client.threads.create({ agentId })).agent_id, agentId);
+  await client.agents.delete(agentId);
+});
+
+test("agents draft posts a goal and current draft and validates the reviewable response", async (t) => {
+  const draft = {
+    name: "Records helper",
+    instructions: "Read records",
+    tools: ["records.read"],
+    approvalRequiredTools: [],
+  };
+  const input = { goal: "Help me read records", current: { name: "Records helper" } };
+  let malformed = false;
+  const f = await fixture(t, async (req, res) => {
+    assert.equal(req.path, "/agents/draft");
+    assert.equal(req.method, "POST");
+    assert.deepEqual(req.body, input);
+    return json(res, malformed ? { ...draft, tools: [42] } : draft);
+  });
+  const client = createNoriluClient(options(f.baseUrl));
+  t.after(() => client.dispose());
+  assert.deepEqual(await client.agents.draft(input), draft);
+  malformed = true;
+  await assert.rejects(
+    () => client.agents.draft(input),
+    (cause) => cause.code === "invalid_response",
+  );
+});
+
+test("agent responses are validated and policy errors retain their server code", async (t) => {
+  const f = await fixture(t, async (req, res) => {
+    if (req.method === "GET") return json(res, { data: [{ id: agentId }] });
+    return error(res, "tool_forbidden", 403);
+  });
+  const client = createNoriluClient(options(f.baseUrl));
+  t.after(() => client.dispose());
+  await assert.rejects(
+    () => client.agents.list(),
+    (cause) => cause.code === "invalid_response",
+  );
+  await assert.rejects(
+    () => client.agents.create({ name: "Helper", instructions: "Help" }),
+    (cause) => cause.status === 403 && cause.code === "tool_forbidden",
+  );
 });

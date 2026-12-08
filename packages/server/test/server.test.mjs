@@ -477,3 +477,51 @@ test("scoped token creation, queue filtering, and both resume modes carry author
     assert.deepEqual(call.body.decisions, [{ call_id: "call_1", approve: true }]);
   }
 });
+
+test("build tokens omit the bound agent and preserve server-enforced build policy", async () => {
+  let requests = 0;
+  const buildPolicy = { maxAgents: 3, allowedTools: ["records.read"] };
+  const server = new Norilu({
+    apiKey: API_KEY,
+    fetch: async (_url, init) => {
+      requests++;
+      const body = JSON.parse(String(init.body));
+      assert.deepEqual(body, {
+        space: "org_a",
+        user: "u1",
+        permissions: ["build", "run"],
+        build_policy: buildPolicy,
+        allowed_origins: ["https://customer.example"],
+      });
+      return Response.json(
+        {
+          token: "nrl_bt_builder",
+          token_id: "bt_builder",
+          expires_at: "2026-12-01T10:00:00.000Z",
+          scope: {
+            space: "org_a",
+            user: "u1",
+            agent_id: null,
+            permissions: body.permissions,
+            build_policy: buildPolicy,
+          },
+        },
+        { status: 201 },
+      );
+    },
+  });
+  const token = await server.tokens.create({
+    space: "org_a",
+    user: "u1",
+    permissions: ["build", "run"],
+    buildPolicy,
+    allowedOrigins: ["https://customer.example"],
+  });
+  assert.equal(token.scope.agent_id, null);
+  assert.deepEqual(token.scope.build_policy, buildPolicy);
+  await assert.rejects(
+    () => server.tokens.create({ space: "org_a", user: "u1", permissions: ["run"] }),
+    (cause) => cause.code === "agent_required",
+  );
+  assert.equal(requests, 1);
+});
