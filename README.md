@@ -28,10 +28,8 @@ After the release changes pass review and CI, push the matching `v0.1.0` tag or 
 checks, publishes client → server → React, and verifies an unauthenticated registry
 installation.
 
-For the first publication, provide a scoped npm publishing credential as the
-repository secret `NPM_TOKEN`, or publish from an authenticated maintainer session.
-No npm credential is committed. Subsequent releases can use
-[npm trusted publishing](https://docs.npmjs.com/trusted-publishers/) configured for
-`norilu-ai/norilu-ts` and `publish.yml`; the workflow requests the required OIDC
-permission. Node 24 supplies the supported npm version. Repository metadata is
-included in each package for provenance.
+Releases publish via [npm trusted publishing](https://docs.npmjs.com/trusted-publishers/)
+(GitHub Actions OIDC) configured on npmjs.com for `norilu-ai/norilu-ts` and
+`publish.yml`. No `NPM_TOKEN` secret is stored in the repository; the workflow
+requests `id-token: write`, runs on Node 24 (npm 11.5.1+), and publishes all
+three packages with provenance.
