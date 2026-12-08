@@ -66,7 +66,7 @@ test("standalone bundle mounts without host React, maps merged themes onto :host
     });
   });
   assert.equal(window.React, undefined);
-  assert.equal(window.Norilu.version, "0.1.0");
+  assert.match(window.Norilu.version, /^0\.2\./);
   mount({
     baseUrl: "https://app.norilu.test",
     theme: { colors: { accent: "#2563eb" }, radius: { md: 12 } },
@@ -185,4 +185,66 @@ test("drawer mode creates a floating launcher and cleans up its approval refresh
   assert.equal(shadow.querySelector('[role="dialog"]').hidden, false);
   handle.unmount();
   assert.equal(shadow.children.length, 0);
+});
+
+test("workspace mode mounts the builder without an agent ID in Shadow DOM and disposes its scoped client", async (t) => {
+  const requests = [];
+  const agent = {
+    id: "def_operator",
+    name: "Operator assistant",
+    instructions: "Help customers",
+    version: 1,
+    scope: "workspace",
+    tools: [],
+    approvalRequiredTools: [],
+  };
+  const { document, mount } = browser(t, async (url, init) => {
+    requests.push({ url, ...init });
+    return Response.json(url.endsWith("/agents") ? { data: [agent] } : {});
+  });
+  const handle = mount({
+    mode: "workspace",
+    agentId: undefined,
+    allowCreate: true,
+    availableTools: [{ name: "records.read", label: "Read records" }],
+  });
+  await eventually(() =>
+    document.querySelector("norilu-agent")?.shadowRoot?.querySelector(".nrl-agent-select"),
+  );
+  const host = document.querySelector("norilu-agent");
+  const shadow = host.shadowRoot;
+  assert.equal(host.children.length, 0);
+  assert.match(shadow.querySelector(".nrl-agent-list").textContent, /Operator assistant/);
+  assert.ok(shadow.querySelector(".nrl-thread"));
+  [...shadow.querySelectorAll("button")]
+    .find((button) => button.textContent === "+ New agent")
+    .click();
+  await eventually(() => shadow.querySelector(".nrl-builder"));
+  assert.match(shadow.querySelector(".nrl-builder").textContent, /Read records/);
+  assert.ok(requests.some(({ url }) => url.endsWith("/api/embed/v1/agents")));
+  assert.ok(
+    requests.every(({ headers }) => headers.get("authorization") === "Bearer nrl_bt_script_scoped"),
+  );
+  handle.unmount();
+  assert.equal(shadow.children.length, 0);
+  assert.equal(document.querySelector("norilu-agent"), null);
+  assert.ok(requests.every(({ signal }) => signal.aborted));
+});
+
+test("custom agent elements accept workspace properties while inline and drawer still require an agent ID", async (t) => {
+  const { document, window } = browser(t, async (url) =>
+    Response.json(url.endsWith("/agents") ? { data: [] } : {}),
+  );
+  for (const mode of ["inline", "drawer"])
+    assert.throws(
+      () => window.Norilu.mount({ mode, getToken: async () => "nrl_bt_test" }),
+      /agentId/,
+    );
+  const host = document.createElement("norilu-agent");
+  host.options = { mode: "workspace", allowCreate: true, getToken: async () => "nrl_bt_test" };
+  document.body.append(host);
+  await eventually(() => host.shadowRoot?.querySelector(".nrl-workspace"));
+  assert.equal(host.attributes.length, 0);
+  host.remove();
+  assert.equal(host.shadowRoot.children.length, 0);
 });

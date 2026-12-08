@@ -129,6 +129,87 @@ focus and every 15 seconds. The drawer opens with focus on Close, supports Escap
 restores launcher focus and retains the conversation when closed. It is a
 nonmodal dialog, so customers can keep interacting with your product.
 
+### Customer-created agents
+
+Use `AgentWorkspace` for a multi-agent sidebar, conversation, and optional builder:
+
+```tsx
+import { AgentWorkspace, NoriluProvider } from "@norilu/react";
+import "@norilu/react/styles.css";
+
+<NoriluProvider getToken={getToken} scopeKey={`${spaceId}:${userId}`} theme="space">
+  <AgentWorkspace
+    allowCreate
+    approvals
+    allowFeedback
+    defaultAgentId="def_assistant"
+    availableTools={[{ name: "records.read", label: "Read records" }]}
+  />
+</NoriluProvider>;
+```
+
+The sidebar lists the token's accessible workspace and space agents. `allowCreate`
+shows New agent and Edit/Delete actions for space agents; operator-managed
+workspace agents remain read-only. Creating an agent immediately adds it to the
+sidebar, selects it, and opens its conversation. Deleting the selected agent
+selects an available agent or shows an empty state. `defaultAgentId` chooses the
+initial agent if accessible; otherwise the first available agent is selected.
+`approvals` enables a shared inbox and count, refreshed after decisions, on focus,
+and every 15 seconds. Omit it for tokens without approval permission.
+
+Mint a token with `build` permission on your backend to allow agent creation,
+updates and deletion. An agent ID may be omitted for build-capable tokens:
+
+```ts
+const token = await norilu.tokens.create({
+  space: org.id,
+  user: currentUser.id,
+  permissions: ["build", "run", "approve", "feedback"],
+  buildPolicy: { maxAgents: 10, allowedTools: ["records.read"] },
+  allowedOrigins: [process.env.NEXT_PUBLIC_APP_ORIGIN!],
+});
+```
+
+`availableTools` controls the picker; the server enforces the token's actual build
+policy, tool permissions and quota. Each selected tool can require approval.
+Neither the picker nor `allowCreate` grants permissions.
+
+For a standalone form, use `AgentBuilder` inside the provider:
+
+```tsx
+<AgentBuilder
+  agent={selectedAgent} // optional EmbedAgent; omit to create
+  availableTools={[{ name: "records.read", label: "Read records" }]}
+  onSaved={(agent) => setSelectedAgent(agent)}
+  onCancel={() => closeEditor()}
+/>
+```
+
+The prompt bar is enabled by default for creating and editing space agents. Describe
+what the agent should do and click **Draft agent** to fill the form, including tool
+and approval choices. Review or tweak the result, then click **Create agent** (or
+**Save changes**). Drafting never saves an agent. Set `conversational={false}` to
+hide the prompt bar. Draft errors appear inline and retain your existing fields.
+
+Name and Instructions are required. Name allows 64 characters and Description
+allows 200. Saving disables the form and reports API failures inline while keeping
+the draft. Existing tools and approval rules are retained when the picker is
+omitted. Workspace agents cannot be edited by this form. `onSaved` receives the
+saved definition after a successful create or update. All components accept
+`className` and inherit the provider's theme in Light DOM.
+
+For custom UIs, `useSpaceAgents()` returns `{ agents, loading, saving, error,
+refresh, draft, create, update, remove }`. It uses `client.agents` from the provider and
+shares its agent list with other hook consumers in that provider. `create(input)`
+and `update(id, input)` return the saved `EmbedAgent`; `remove(id)` deletes it.
+`draft({ goal, current? })` returns a `CreateAgentInput` for review without changing the list.
+`refresh()` reloads the list. Mutations update the list only after API success,
+reject on failure, and retain `NoriluClientError` status/code in `error`, including
+403 permission failures, 409 `agent_limit_reached`, and 400 validation/secret
+errors. A failed refresh retains the last successful list. Change `scopeKey` on
+customer/user switches to reset the list, workspace selection, drafts and thread;
+outstanding responses cannot populate the new customer's UI.
+
 ### Customer connections
 
 ```tsx
@@ -166,7 +247,7 @@ script response supports CORS; API calls still enforce the browser token's
     // Omit target to append to document.body. Pass a selector or an element otherwise.
     target: "#assistant",
     agentId: "def_assistant",
-    mode: "drawer", // or "inline"
+    mode: "drawer", // or "inline"; use "workspace" for the multi-agent UI
     getToken: async () => {
       const response = await fetch("/api/norilu-token", { method: "POST" });
       if (!response.ok) throw new Error("Sign in to open the assistant.");
@@ -184,6 +265,24 @@ Create `#assistant` before this example runs, or omit `target`. `baseUrl` option
 selects a different Norilu API deployment. `Norilu.version` identifies the bundled
 SDK release; `/embed.js` has a short cache lifetime and asset ETags for updates.
 
+To mount the multi-agent workspace without React, omit `agentId` and use:
+
+```js
+const workspace = Norilu.mount({
+  target: "#assistant",
+  mode: "workspace",
+  getToken,
+  allowCreate: true,
+  availableTools: [{ name: "records.read", label: "Read records" }],
+  approvals: true,
+});
+// workspace.unmount();
+```
+
+`allowCreate` and `availableTools` apply to workspace mode. An optional `agentId`
+selects its initial agent. Inline and drawer modes continue to require `agentId`.
+Unmount and mount with a fresh token callback when switching customers.
+
 Each instance owns a Shadow Root. It fetches `GET /api/embed/v1/theme`, merges local
 `theme` overrides, follows the system color scheme for `mode: "auto"`, and applies
 validated variables to `:host`. Font stylesheets are validated against the shared
@@ -200,7 +299,7 @@ document.body.append(inbox);
 // inbox.dispose(); or inbox.remove();
 ```
 
-`<norilu-agent>` accepts the same options (including drawer/inline mode). No token
+`<norilu-agent>` accepts the same options (including workspace, drawer and inline modes). No token
 attributes are supported. `unmount()`, `dispose()` or disconnection unmounts React,
 aborts the client, clears cached tokens and empties the Shadow Root. Reinserted
 elements require fresh `.options`. Tokens stay in memory; requests omit cookies

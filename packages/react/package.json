@@ -1,6 +1,6 @@
 {
   "name": "@norilu/react",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "description": "React components and headless hooks for embedded Norilu agents",
   "files": [
@@ -35,7 +35,7 @@
     "react": ">=18.0.0"
   },
   "dependencies": {
-    "@norilu/client": "0.1.0"
+    "@norilu/client": "0.2.0"
   },
   "devDependencies": {
     "@types/node": "24.10.1",

@@ -8,21 +8,31 @@ import {
 } from "@norilu/client";
 import { AgentDrawer } from "./agent-drawer";
 import { AgentThread } from "./agent-thread";
+import { AgentWorkspace, type AgentWorkspaceProps } from "./agent-workspace";
 import { ApprovalQueue } from "./approval-queue";
 import { NoriluProvider, useNorilu } from "./provider";
 import css from "./styles.css";
 
 declare const __NORILU_VERSION__: string;
 
-export interface NoriluMountOptions {
+interface NoriluSharedMountOptions {
   target?: string | HTMLElement;
   getToken: ClientOptions["getToken"];
   baseUrl?: string;
-  agentId: string;
-  mode: "drawer" | "inline";
   theme?: NoriluTheme;
   approvals?: boolean;
 }
+
+export type NoriluMountOptions = NoriluSharedMountOptions &
+  (
+    | { mode: "drawer" | "inline"; agentId: string }
+    | {
+        mode: "workspace";
+        agentId?: string;
+        allowCreate?: boolean;
+        availableTools?: AgentWorkspaceProps["availableTools"];
+      }
+  );
 
 function HostTheme({ style }: { style: HTMLStyleElement }) {
   const { theme } = useNorilu();
@@ -40,16 +50,18 @@ function HostTheme({ style }: { style: HTMLStyleElement }) {
 /** Credentials are properties/closures only: never attributes, URLs, or browser storage. */
 class NoriluElement extends HTMLElement {
   #root?: Root;
-  #options?: Omit<NoriluMountOptions, "target">;
+  #options?: NoriluMountOptions;
 
-  set options(options: Omit<NoriluMountOptions, "target"> | undefined) {
+  set options(options: NoriluMountOptions | undefined) {
     if (options) {
       if (
         typeof options.getToken !== "function" ||
-        !options.agentId ||
-        !["drawer", "inline"].includes(options.mode)
+        (options.mode !== "workspace" && !options.agentId) ||
+        !["drawer", "inline", "workspace"].includes(options.mode)
       )
-        throw new Error("Norilu requires getToken, agentId and mode (drawer or inline).");
+        throw new Error(
+          "Norilu requires getToken and mode (drawer, inline or workspace); agentId is required for drawer and inline.",
+        );
       resolveNoriluTheme(options.theme);
     }
     this.dispose();
@@ -88,6 +100,13 @@ class NoriluElement extends HTMLElement {
         <HostTheme style={themeStyle} />
         {this.localName === "norilu-approvals" ? (
           <ApprovalQueue />
+        ) : options.mode === "workspace" ? (
+          <AgentWorkspace
+            defaultAgentId={options.agentId}
+            allowCreate={options.allowCreate}
+            availableTools={options.availableTools}
+            approvals={options.approvals}
+          />
         ) : options.mode === "drawer" ? (
           <AgentDrawer agentId={options.agentId} approvals={options.approvals} />
         ) : (

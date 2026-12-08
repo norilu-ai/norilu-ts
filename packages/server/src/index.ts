@@ -306,11 +306,15 @@ export class Norilu {
 
   readonly tokens = {
     create: async (options: CreateTokenOptions): Promise<ScopedToken> => {
-      const body: Record<string, unknown> = {
-        space: options.space,
-        user: options.user,
-        agent_id: options.agent,
-      };
+      if (!options.agent && !options.permissions?.includes("build"))
+        throw new NoriluError(
+          400,
+          "agent_required",
+          "An agent is required without build permission.",
+        );
+      const body: Record<string, unknown> = { space: options.space, user: options.user };
+      if (options.agent !== undefined) body.agent_id = options.agent;
+      if (options.buildPolicy !== undefined) body.build_policy = options.buildPolicy;
       if (options.permissions !== undefined) body.permissions = options.permissions;
       if (options.approvalTiers !== undefined) body.approval_tiers = options.approvalTiers;
       if (options.approvalTools !== undefined) body.approval_tools = options.approvalTools;

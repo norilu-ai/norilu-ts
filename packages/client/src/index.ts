@@ -1,4 +1,9 @@
 import type {
+  Agent,
+  AgentList,
+  CreateAgentInput,
+  DraftAgentInput,
+  UpdateAgentInput,
   ApprovalList,
   Artifact,
   MessageRequest,
@@ -256,6 +261,47 @@ const identifier = (value: string) => {
   return encodeURIComponent(value);
 };
 
+function readAgentInput(value: unknown): Omit<Agent, "id" | "version" | "scope"> {
+  if (
+    !isRecord(value) ||
+    typeof value.name !== "string" ||
+    typeof value.instructions !== "string" ||
+    (value.description !== undefined && typeof value.description !== "string") ||
+    !Array.isArray(value.tools) ||
+    !value.tools.every((tool): tool is string => typeof tool === "string") ||
+    !Array.isArray(value.approvalRequiredTools) ||
+    !value.approvalRequiredTools.every((tool): tool is string => typeof tool === "string")
+  )
+    throw new NoriluClientError(0, "invalid_response", "Invalid agent definition");
+  return {
+    name: value.name,
+    instructions: value.instructions,
+    tools: value.tools,
+    approvalRequiredTools: value.approvalRequiredTools,
+    ...(value.description === undefined ? {} : { description: value.description }),
+  };
+}
+
+function readAgent(value: unknown): Agent {
+  const input = readAgentInput(value);
+  if (
+    !isRecord(value) ||
+    typeof value.id !== "string" ||
+    !/^def_[a-zA-Z0-9_-]+$/.test(value.id) ||
+    typeof value.version !== "number" ||
+    !Number.isInteger(value.version) ||
+    value.version < 1 ||
+    !["space", "workspace"].includes(String(value.scope))
+  )
+    throw new NoriluClientError(0, "invalid_response", "Invalid agent definition");
+  return {
+    ...input,
+    id: value.id,
+    version: value.version,
+    scope: value.scope === "space" ? "space" : "workspace",
+  };
+}
+
 export function createNoriluClient(options: ClientOptions) {
   const transport = createTransport(options);
   const handles = new Set<ThreadClient>();
@@ -310,7 +356,10 @@ export function createNoriluClient(options: ClientOptions) {
         await (
           await transport.request(
             "/threads",
-            jsonRequest({ idempotency_key: idempotencyKey ?? crypto.randomUUID() }),
+            jsonRequest({
+              agent_id: agentId,
+              idempotency_key: idempotencyKey ?? crypto.randomUUID(),
+            }),
           )
         ).json(),
         agentId,
@@ -336,6 +385,35 @@ export function createNoriluClient(options: ClientOptions) {
     },
   };
   return {
+    agents: {
+      async draft(input: DraftAgentInput): Promise<CreateAgentInput> {
+        return readAgentInput(
+          await (await transport.request("/agents/draft", jsonRequest(input))).json(),
+        );
+      },
+      async list(): Promise<AgentList> {
+        const value: unknown = await (await transport.request("/agents")).json();
+        if (!isRecord(value) || !Array.isArray(value.data))
+          throw new NoriluClientError(0, "invalid_response", "Invalid agent list");
+        return { data: value.data.map(readAgent) };
+      },
+      async create(input: CreateAgentInput): Promise<Agent> {
+        return readAgent(await (await transport.request("/agents", jsonRequest(input))).json());
+      },
+      async update(agentId: string, input: UpdateAgentInput): Promise<Agent> {
+        return readAgent(
+          await (
+            await transport.request("/agents/" + identifier(agentId), {
+              ...jsonRequest(input),
+              method: "PATCH",
+            })
+          ).json(),
+        );
+      },
+      async delete(agentId: string): Promise<void> {
+        await transport.request("/agents/" + identifier(agentId), { method: "DELETE" });
+      },
+    },
     threads,
     approvals: {
       async list({

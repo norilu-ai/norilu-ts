@@ -21,3 +21,10 @@ export type MessageRequest = components["schemas"]["EmbedMessage"];
 export type DecisionRequest = components["schemas"]["EmbedDecision"];
 export type IssueRequest = components["schemas"]["EmbedIssue"];
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+
+export type Agent = components["schemas"]["EmbedAgent"];
+export type AgentList = components["schemas"]["EmbedAgentList"];
+export type CreateAgentInput = components["schemas"]["EmbedAgentInput"];
+export type UpdateAgentInput = components["schemas"]["EmbedAgentUpdate"];
+
+export type DraftAgentInput = components["schemas"]["EmbedAgentDraftRequest"];

@@ -43,3 +43,13 @@ export { ThreadList, type ThreadListProps } from "./thread-list";
 export { ConnectButton, type ConnectButtonProps } from "./connect-button";
 export { AgentDrawer, type AgentDrawerProps } from "./agent-drawer";
 export type { ThreadSnapshot, ThreadSummary } from "@norilu/client";
+
+export { useSpaceAgents, type UseSpaceAgentsResult } from "./use-space-agents";
+export { AgentBuilder, type AgentBuilderProps } from "./agent-builder";
+export { AgentWorkspace, type AgentWorkspaceProps } from "./agent-workspace";
+export type {
+  Agent as EmbedAgent,
+  CreateAgentInput,
+  DraftAgentInput,
+  UpdateAgentInput,
+} from "@norilu/client";
